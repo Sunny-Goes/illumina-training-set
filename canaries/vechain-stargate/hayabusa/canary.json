@@ -3,6 +3,7 @@
   "pack": "vechain-stargate",
   "target": "hayabusa",
   "snapshot_sha": "93eaa804fe6bdc0afc3edca3a17a89cb3c2365b0",
+  "target_subdir": "packages/contracts",
   "links": [
     "https://github.com/vechain/stargate-contracts",
     "https://github.com/immunefi-team/audit-comp-vechain-stargate-hayabusa",
