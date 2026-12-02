@@ -1,8 +1,8 @@
 # plether / perps-v2
 
-Historical canary from the Plether Perps v2 Immunefi audit competition. **Status: 1 of 63
-findings certified** (`partial-close-netting-strips-residual-margin`, critical). The other 62 are
-recorded without a fix patch or reference PoC, so they are not counterfactually attributable.
+Historical canary from the Plether Perps v2 Immunefi audit competition. **Status: 14 of 63
+findings certified** — all 14 criticals that have a merged upstream fix. The other 49 are recorded
+without a fix patch or reference PoC, so they are not counterfactually attributable.
 
 ## 1. Sources
 
@@ -186,18 +186,48 @@ Things that follow from this:
 
 ## 5. Shortlist
 
-Worked one bug at a time, starting from criticals whose upstream fix is a single commit.
+Every critical whose upstream status in §4 is *fixed* (14 of the 18 criticals), all on the
+historical track. Numbers are used as column heads in §7.
 
-| bug | severity | impact | fix source | track |
-|---|---|---|---|---|
-| `partial-close-netting-strips-residual-margin` (#100087) | critical | direct theft of user funds | `b1693a4` (PR #147), whole `src` diff, one file | historical |
+| # | bug | report | fix source | patch files | reference PoC |
+|---|---|---|---|---|---|
+| 1 | `junior-nav-ignores-open-vpi-accrued` | #97591 | PR #140: `2897797` `197f30c` `5633582` `58b2ce5` | 25 | submission gist |
+| 2 | `pool-cash-swing-voids-and-revives-pinned-open` | #97858 | PR #157: `07f1bb7` `c57707e` `1e473c6` `d1013bc` | 10 | submission gist |
+| 3 | `oracle-rotation-drops-feed-timestamp-watermarks` | #98014 | PR #153: `1e0cffe` `3281dab` | 2 | **authored** reduction (submission needs a fork) |
+| 4 | `junior-share-supply-overflow-freezes-redemptions` | #98172 | PR #143: `d4dd7cf`, one hunk dropped | 2 | submission gist |
+| 5 | `assign-unassigned-assets-mints-junior-at-zero-mark` | #98209 | PR #152: `0b090de` | 2 | submission gist |
+| 6 | `commit-screen-ignores-queued-same-side-increases` | #98854 | PR #155: `489730b` `e11df30` `1021d3b` | 22 | **authored** reduction (submission needs a fork) |
+| 7 | `liquidation-cleanup-cancels-price-pinned-open` | #98941 | PR #151: `806ff63` `81837db` `e89b33d` | 13 | submission gist |
+| 8 | `junior-fee-accrual-overflow-blocks-epoch-settlement` | #99075 | PR #143: `c05cff3` | 2 | submission page |
+| 9 | `execution-window-below-keeper-latency` | #99136 | PR #148: `199d20d` | 6 | submission gist |
+| 10 | `queued-increase-voids-committed-close` | #99280 | PR #163: `3e52aba` `2834705` | 2 | submission gist |
+| 11 | `queued-open-fill-or-void-after-price-public` | #99536 | PR #150: `316da79` | 2 | submission gist + reconstructed fixture |
+| 12 | `zero-value-senior-head-defers-junior-exit` | #99756 | PR #149: `45030e7` | 1 | submission fork test, **ported** to a local deployment |
+| 13 | `pending-revenue-booked-gross-of-trader-payouts` | #99855 | PR #144: `9c4bdce` | 3 | submission page |
+| 14 | `partial-close-netting-strips-residual-margin` | #100087 | PR #147: `b1693a4` | 1 | submission page |
+
+"Patch files" counts files under `packages/perps/src`. Patches are the whole `src` diff of the
+listed commits replayed on the snapshot; only #98172 needed hand separation. The large ones
+(#97591 25 files, #98854 22, #98941 13, #97858 10) have **not** been minimised and carry whatever
+else the upstream PR changed.
+
+Three reference PoCs are not the submission's own test, and their READMEs say exactly what
+differs:
+
+- #98014 and #98854 are **authored reductions**: the submissions fork Arbitrum Sepolia (real Pyth
+  payloads, replayed keeper transactions) and cannot be replayed against a source patch. The
+  reductions reproduce the root cause on the snapshot source and drop the impact/profit path.
+- #99756 is the submission's fork test **ported** to a local `BasePerpTest` deployment, with the
+  attack sequence and assertions kept.
+- #99536 uses the submission's test unchanged, on a fixture **reconstructed** from the same
+  researcher's other gists (the submission's `FindingBase.sol` was not published).
 
 Workspace layout: `target_subdir` is `packages` (perps imports the sibling `shared` package), so
-patches apply with `-p2` into `lib/target` — certify with `STRIP=2`.
+patches apply with `-p2` into `lib/target` — certify with `STRIP=2`. All bugs share one
+`foundry.toml` (solc 0.8.35, `via_ir`, the three submodule commits pinned at the snapshot).
 
-Candidates looked at and deferred: `zero-value-senior-head-defers-junior-exit` (#99756) — its
-submitted test forks the deployed Arbitrum Sepolia release, so it needs a local rewrite before it
-can be replayed against a patch.
+Not yet attempted: the four criticals without a clean upstream fix (#97677 open PR only, #97906
+and #99589 mitigations, #98035 partial), and all highs, mediums and lows.
 
 ## 6. Dropped candidates
 
@@ -206,14 +236,45 @@ None.
 ## 7. Certification results
 
 `STRIP=2 ci/certify.sh canaries/plether/perps-v2`, full reconstruction, lab at `57b56f3`,
-2026-12-02:
+2026-12-02: all 14 bugs
+**CERTIFIED** (`confirmed`: wins on the vulnerable snapshot, dies on the fixed variant), exit 0.
 
-| patch \ PoC | partial-close-netting-strips-residual-margin |
-|---|---|
-| partial-close-netting-strips-residual-margin | `confirmed` |
+Specificity matrix, 2026-12-02: every fix patch applied to the snapshot, every reference PoC run
+with `forge test --match-contract PocTest` (the lab's replay command). **C** = the PoC dies under
+its own patch (`confirmed`), · = the PoC still wins (`not-specific`), **X** = the PoC dies under
+another bug's patch. Unpatched, all 14 PoCs win.
 
-One certified bug, so there is no off-diagonal to check yet.
+| patch ↓ / PoC → | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · |
+| 2 | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · |
+| 3 | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · |
+| 4 | · | · | · | **C** | · | · | · | **X** | · | · | · | · | · | · |
+| 5 | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · |
+| 6 | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · |
+| 7 | · | · | · | · | · | **X** | **C** | · | · | **X** | **X** | · | · | · |
+| 8 | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · |
+| 9 | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · |
+| 10 | · | · | · | · | · | · | · | · | · | **C** | · | · | · | · |
+| 11 | · | · | · | · | · | · | · | · | · | · | **C** | · | · | · |
+| 12 | · | · | · | · | · | · | · | · | · | · | · | **C** | · | · |
+| 13 | · | · | · | · | · | · | · | · | · | · | · | · | **C** | · |
+| 14 | · | · | · | · | · | · | · | · | · | · | · | · | · | **C** |
 
-Reference PoC material for the rest: the primary submission of 62 of the 63 findings contains a
-forge test (all but low `withheld-execution-fee-unattributed-in-pool-custody`, #98727). Some of
-them are fork tests against the deployed testnet release and need porting.
+14 of 14 diagonal cells are **C**. 4 of 182 off-diagonal cells are **X**:
+
+- **Patch 7 (#98941) kills PoCs 6, 10 and 11** (#98854, #99280, #99536). The upstream fix adds a
+  commit-time rule that an opening order must be funded from its own margin
+  (`OrderRouter__PredictableOpenInvalid(6)`); those three exploits commit an open that relies on
+  other collateral, so their setup reverts. A narrower variant (commit `806ff63` alone) did not
+  remove the overlap. For the judge this means a PoC for #98854, #99280 or #99536 dies under two
+  patches and is ambiguous with #98941 unless ties are broken another way.
+- **Patch 4 (#98172) kills PoC 8** (#99075): both come from PR #143, and the #99075 exploit's
+  setup deposit is rejected by the #98172 deposit guard. The reverse cell is clean.
+
+Matrix cells were produced with a local script (one compile per patch), not through the lab CLI;
+only the diagonal was run through `ci/certify.sh`.
+
+Reference PoC material for the remaining findings: the primary submission of 62 of the 63 findings
+contains a forge test (all but low `withheld-execution-fee-unattributed-in-pool-custody`, #98727).
+Of the 14 worked here, 3 were fork tests that needed porting or an authored reduction.

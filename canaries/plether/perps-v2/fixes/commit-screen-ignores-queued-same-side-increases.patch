@@ -1,0 +1,1716 @@
+diff --git a/packages/perps/src/CfdClosePreview.sol b/packages/perps/src/CfdClosePreview.sol
+index 405f23a1..09bc4b11 100644
+--- a/packages/perps/src/CfdClosePreview.sol
++++ b/packages/perps/src/CfdClosePreview.sol
+@@ -82,7 +82,7 @@ contract CfdClosePreview is CfdOrderPolicyEvaluatorBase {
+             preview.commitmentCarryAssets = preview.commitment.carryCollectedAssets;
+             delta = planner.planClose(snapshot, _requestOrder(account, request), executionPrice);
+         }
+-        preview.assessment = _evaluateClose(snapshot, delta, request.bounds, 0, executor == account);
++        preview.assessment = _evaluateClose(snapshot, delta, request.bounds, 0, executor == account, false);
+         _includeCommitment(preview.assessment, preview.commitment, request.bounds, 0);
+     }
+ 
+@@ -158,7 +158,7 @@ contract CfdClosePreview is CfdOrderPolicyEvaluatorBase {
+         preview.commitment = CloseCommitmentLib.project(snapshot, order.sizeDelta);
+         preview.commitmentCarryAssets = preview.commitment.carryCollectedAssets;
+         CfdEnginePlanTypes.CloseDelta memory delta = planner.planClose(snapshot, order, executionPrice);
+-        preview.assessment = _evaluateClose(snapshot, delta, bounds, 0, executor == order.account);
++        preview.assessment = _evaluateClose(snapshot, delta, bounds, 0, executor == order.account, false);
+         _includeCommitment(preview.assessment, preview.commitment, bounds, 0);
+     }
+ 
+diff --git a/packages/perps/src/CfdEngine.sol b/packages/perps/src/CfdEngine.sol
+index 8e764882..0c6e62fd 100644
+--- a/packages/perps/src/CfdEngine.sol
++++ b/packages/perps/src/CfdEngine.sol
+@@ -16,6 +16,7 @@ import {ICfdEngineSettlementSidecar} from "@plether/perps/interfaces/ICfdEngineS
+ import {ICfdEngineTypes} from "@plether/perps/interfaces/ICfdEngineTypes.sol";
+ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
++import {IOrderRouterAccounting} from "@plether/perps/interfaces/IOrderRouterAccounting.sol";
+ import {ITerminalNavBookV2} from "@plether/perps/interfaces/ITerminalNavBookV2.sol";
+ import {IWithdrawGuard} from "@plether/perps/interfaces/IWithdrawGuard.sol";
+ import {CfdEnginePlanLib} from "@plether/perps/libraries/CfdEnginePlanLib.sol";
+@@ -495,7 +496,9 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+     /// @notice Adds isolated margin to an existing open position without changing size.
+     /// @dev The caller must equal `account`. Collectible accrued carry is realized first and any uncovered amount
+     ///      remains unsettled; then clearinghouse free settlement is locked as active position margin and aggregate
+-    ///      side margin and borrow-base accounting are refreshed. A zero amount reverts with `CfdEngine__ZeroAmount`.
++    ///      side margin and borrow-base accounting are refreshed. A top-up while orders are pending is protected
++    ///      from queued increase orders and excluded from the borrow base until the queue drains.
++    ///      A zero amount reverts with `CfdEngine__ZeroAmount`.
+     /// @param account Position owner and required caller.
+     /// @param amount Nonzero amount to move from free settlement into position margin, in 6-decimal settlement token units.
+     function addMargin(
+@@ -517,10 +520,9 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         bytes32 expectedOldHash = _beginTerminalCurveMutation(account);
+         _realizeCarryFromSettlement(account, pos);
+ 
+-        uint256 marginBefore = _positionMarginBucketAssets(account);
+-        clearinghouse.lockPositionMargin(account, amount);
++        clearinghouse.lockPositionTopUp(account, amount);
+         _sideState(pos.side).totalMargin += amount;
+-        _syncPositionBorrowBaseToMargin(pos, marginBefore + amount);
++        _syncPositionBorrowBase(account, pos);
+         pos.lastUpdateTime = uint64(block.timestamp);
+         pos.lastCarryTimestamp = uint64(block.timestamp);
+         _endTerminalCurveMutation(account, expectedOldHash);
+@@ -528,6 +530,27 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         emit MarginAdded(account, amount);
+     }
+ 
++    /// @notice Lifts the collateral restriction after the router removes the last pending order.
++    function releaseProtectedTopUp(
++        address account
++    ) external nonReentrant {
++        if (orderRouter.code.length == 0 || IOrderRouterAccounting(orderRouter).pendingOrderCounts(account) != 0) {
++            return;
++        }
++        (uint256 pledgedAssets, uint256 releasedAssets) = clearinghouse.protectedTopUps(account);
++        if (pledgedAssets == 0 && releasedAssets == 0) {
++            return;
++        }
++        StoredPosition storage pos = _positions[account];
++        if (pledgedAssets != 0) {
++            unsettledCarryAssets[account] = _checkpointPositionCarry(account, pos);
++        }
++        clearinghouse.releaseProtectedTopUp(account);
++        if (pledgedAssets != 0) {
++            _syncPositionBorrowBase(account, pos);
++        }
++    }
++
+     /// @notice Collects available backing toward accrued carry when the clearinghouse changes an account's collateral basis.
+     /// @dev Callable only by the configured clearinghouse. The clearinghouse invokes this during deposits and before
+     ///      withdrawals and other basis-changing bucket operations. Accounts without an open position are no-ops.
+@@ -579,7 +602,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         if (pos.lots > 0) {
+             uint256 marginAfter = _positionMarginBucketAssets(account);
+             _syncTotalSideMargin(pos.side, marginBefore, marginAfter);
+-            _syncPositionBorrowBaseToMargin(pos, marginAfter);
++            _syncPositionBorrowBase(account, pos);
+         }
+ 
+         traderClaimBalanceAssets[account] -= claimAmountAssets;
+@@ -821,18 +844,12 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+     function _syncPositionBorrowBase(
+         address account,
+         StoredPosition storage pos
+-    ) internal {
+-        _syncPositionBorrowBaseToMargin(pos, _positionMarginBucketAssets(account));
+-    }
+-
+-    function _syncPositionBorrowBaseToMargin(
+-        StoredPosition storage pos,
+-        uint256 marginAssets
+     ) internal {
+         if (pos.lots == 0) {
+             return;
+         }
+-        uint256 newBorrowBaseAssets = _positionBorrowBase(pos.maxProfitAssets, marginAssets);
++        uint256 newBorrowBaseAssets =
++            _positionBorrowBase(pos.maxProfitAssets, clearinghouse.eligiblePositionMarginAssets(account));
+         _applySideBorrowBaseDelta(pos.side, pos.borrowBaseAssets, newBorrowBaseAssets);
+         pos.borrowBaseAssets = newBorrowBaseAssets;
+     }
+@@ -1236,9 +1253,9 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+ 
+     /// @notice Writes the post-settlement position state and refreshes side borrow-base accounting.
+     /// @dev Callable only by the configured settlement sidecar. Removes the prior side borrow-base contribution,
+-    ///      copies engine-owned fields, recomputes borrow base from the current clearinghouse position-margin bucket,
+-    ///      stores the current side carry index, and adds the new side contribution. Margin itself is not stored here,
+-    ///      and deletion uses `settlementDeletePosition`.
++    ///      copies engine-owned fields, recomputes borrow base using eligible clearinghouse position margin,
++    ///      stores the current side carry index, and adds the new side contribution. The clearinghouse owns margin
++    ///      custody, and deletion uses `settlementDeletePosition`.
+     /// @param account Position account to overwrite.
+     /// @param position New engine-owned position fields supplied by the settlement sidecar.
+     function settlementWritePosition(
+@@ -1253,7 +1270,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+             ++positionEpoch[account];
+         }
+         uint256 newBorrowBaseAssets =
+-            _positionBorrowBase(position.maxProfitAssets, _positionMarginBucketAssets(account));
++            _positionBorrowBase(position.maxProfitAssets, clearinghouse.eligiblePositionMarginAssets(account));
+         uint256 lots = CfdMath.sizeToLots(position.size);
+         if (lots == 0 || lots > type(uint112).max || position.entryCostAssetAtoms > type(uint144).max) {
+             revert CfdEngine__InvalidRiskParams();
+@@ -1310,7 +1327,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         bytes32 expectedOldHash = _beginTerminalCurveMutation(delta.account);
+         StoredPosition storage pos = _positions[delta.account];
+         CfdTypes.Side marginSide = pos.side;
+-        _realizeCarryFromSettlement(delta.account, pos);
++        _realizeCarryFromSettlement(delta.account, pos, true);
+         CfdTypes.Position memory currentPosition = _loadPosition(delta.account);
+         settlementSidecar.executeClose(delta, currentPosition, publishTime);
+         emit PositionClosed(delta.account, marginSide, delta.sizeDelta, delta.price, delta.realizedPnlAssets);
+@@ -1327,7 +1344,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         address keeper
+     ) internal returns (uint256 keeperBountyAssets) {
+         bytes32 expectedOldHash = _beginTerminalCurveMutation(delta.account);
+-        _realizeCarryFromSettlement(delta.account, _positions[delta.account]);
++        _realizeCarryFromSettlement(delta.account, _positions[delta.account], true);
+         bool syncKeeper = delta.keeperBountyAssets > 0 && keeper != delta.account && _positions[keeper].lots > 0;
+         bytes32 keeperExpectedOldHash;
+         if (syncKeeper) {
+@@ -1407,6 +1424,14 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+     function _realizeCarryFromSettlement(
+         address account,
+         StoredPosition storage pos
++    ) internal returns (uint256) {
++        return _realizeCarryFromSettlement(account, pos, false);
++    }
++
++    function _realizeCarryFromSettlement(
++        address account,
++        StoredPosition storage pos,
++        bool includeProtected
+     ) internal returns (uint256 realizedCarryAssets) {
+         uint256 carryDueAssets = _checkpointPositionCarry(account, pos);
+         if (carryDueAssets == 0) {
+@@ -1419,13 +1444,13 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+             expectedOldHash = _beginTerminalCurveMutation(account);
+         }
+         (uint256 marginConsumedAssets, uint256 freeSettlementConsumedAssets, uint256 uncoveredAssets) =
+-            clearinghouse.consumeSettlementLoss(account, carryDueAssets, address(this));
++            clearinghouse.consumePositionCarry(account, carryDueAssets, address(this), includeProtected);
+         realizedCarryAssets = carryDueAssets - uncoveredAssets;
+         unsettledCarryAssets[account] = uncoveredAssets;
+ 
+         if (marginConsumedAssets > 0) {
+             _sideState(pos.side).totalMargin -= marginConsumedAssets;
+-            _syncPositionBorrowBaseToMargin(pos, marginBefore - marginConsumedAssets);
++            _syncPositionBorrowBase(account, pos);
+         }
+ 
+         if (realizedCarryAssets > 0) {
+@@ -1437,11 +1462,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+             );
+         }
+         emit CarryRealized(
+-            account,
+-            realizedCarryAssets,
+-            freeSettlementConsumedAssets,
+-            marginConsumedAssets,
+-            unsettledCarryAssets[account]
++            account, realizedCarryAssets, freeSettlementConsumedAssets, marginConsumedAssets, uncoveredAssets
+         );
+         if (marginBefore > 0) {
+             _endTerminalCurveMutation(account, expectedOldHash);
+diff --git a/packages/perps/src/CfdEngineAccountLens.sol b/packages/perps/src/CfdEngineAccountLens.sol
+index a123a244..3627aaeb 100644
+--- a/packages/perps/src/CfdEngineAccountLens.sol
++++ b/packages/perps/src/CfdEngineAccountLens.sol
+@@ -133,7 +133,8 @@ contract CfdEngineAccountLens is ICfdEngineAccountLens {
+         }
+ 
+         MarginClearinghouseAccountingLib.SettlementConsumption memory carryConsumption;
+-        (carryConsumption, buckets) = _projectAccountCarry(account, pos, buckets);
++        (uint256 protectedPledge,) = engineContract.clearinghouse().protectedTopUps(account);
++        (carryConsumption, buckets) = _projectAccountCarry(account, pos, buckets, protectedPledge, 0);
+         if (carryConsumption.uncoveredAssets != 0) {
+             return 0;
+         }
+@@ -282,7 +283,8 @@ contract CfdEngineAccountLens is ICfdEngineAccountLens {
+     ) internal view returns (PositionRiskAccountingLib.PositionRiskState memory) {
+         CfdTypes.RiskParams memory params = _riskParams();
+         MarginClearinghouseAccountingLib.SettlementConsumption memory carryConsumption;
+-        (carryConsumption, buckets) = _projectAccountCarry(account, pos, buckets);
++        (, uint256 releasedTopUp) = engineContract.clearinghouse().protectedTopUps(account);
++        (carryConsumption, buckets) = _projectAccountCarry(account, pos, buckets, 0, releasedTopUp);
+         bool vpiReserveUnderfunded =
+             engineContract.clearinghouse().vpiRebateReserveAssets(account) < _negativeVpiReserveTarget(pos.vpiAccrued);
+         uint256 riskCollateralAssets =
+@@ -306,7 +308,9 @@ contract CfdEngineAccountLens is ICfdEngineAccountLens {
+     function _projectAccountCarry(
+         address account,
+         CfdTypes.Position memory pos,
+-        IMarginClearinghouse.AccountAssetBuckets memory buckets
++        IMarginClearinghouse.AccountAssetBuckets memory buckets,
++        uint256 protectedPledge,
++        uint256 eligibleReleasedAssets
+     )
+         private
+         view
+@@ -316,7 +320,10 @@ contract CfdEngineAccountLens is ICfdEngineAccountLens {
+         )
+     {
+         return MarginClearinghouseAccountingLib.projectCarryLoss(
+-            buckets, engineContract.unsettledCarryAssets(account) + _elapsedCarryAssets(account, pos)
++            buckets,
++            engineContract.unsettledCarryAssets(account) + _elapsedCarryAssets(account, pos),
++            protectedPledge,
++            eligibleReleasedAssets
+         );
+     }
+ 
+diff --git a/packages/perps/src/CfdEngineLens.sol b/packages/perps/src/CfdEngineLens.sol
+index 07438a99..ddb17ea1 100644
+--- a/packages/perps/src/CfdEngineLens.sol
++++ b/packages/perps/src/CfdEngineLens.sol
+@@ -17,6 +17,7 @@ import {IOrderRouterAccounting} from "@plether/perps/interfaces/IOrderRouterAcco
+ import {IOrderRouterEmergencyAdmin} from "@plether/perps/interfaces/IOrderRouterEmergencyAdmin.sol";
+ import {IPositionProtectionViews} from "@plether/perps/interfaces/IPositionProtectionViews.sol";
+ import {PositionProtectionTypes} from "@plether/perps/interfaces/PositionProtectionTypes.sol";
++import {CfdEngineCollateralSnapshotLib} from "@plether/perps/libraries/CfdEngineCollateralSnapshotLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
+ 
+ /// @dev Minimal canonical Router binding used by the refund-aware liquidation preview.
+@@ -96,7 +97,18 @@ contract CfdEngineLens is ICfdEngineLens {
+         uint256 marginDelta,
+         uint256 oraclePrice
+     ) external view returns (ICfdEngineTypes.OpenPreview memory preview) {
+-        preview = _previewOpen(account, side, sizeDelta, marginDelta, oraclePrice);
++        (preview,) = _previewOpen(account, side, sizeDelta, marginDelta, oraclePrice);
++    }
++
++    /// @inheritdoc ICfdEngineLens
++    function previewOpenWithEligibleEquity(
++        address account,
++        CfdTypes.Side side,
++        uint256 sizeDelta,
++        uint256 marginDelta,
++        uint256 oraclePrice
++    ) external view returns (ICfdEngineTypes.OpenPreview memory preview, int256 postEligibleEquityAssets) {
++        return _previewOpen(account, side, sizeDelta, marginDelta, oraclePrice);
+     }
+ 
+     /// @notice Quotes the largest open or same-side increase accepted by the current engine plan.
+@@ -130,7 +142,7 @@ contract CfdEngineLens is ICfdEngineLens {
+         CfdEnginePlanTypes.OpenDelta memory delta;
+         ICfdEnginePlanner planner = engineContract.planner();
+         (quote.maxSizeDelta, delta, quote.limitingReason) = openQuoter.quote(planner, snap, order, oraclePrice);
+-        quote.preview = _openPreviewFromPlan(snap, delta, marginDelta, planner);
++        (quote.preview, quote.postEligibleEquityAssets) = _openPreviewFromPlan(snap, delta, marginDelta, planner);
+     }
+ 
+     /// @notice Returns the numeric typed business-rule result for the same plan as `previewOpen`.
+@@ -149,7 +161,8 @@ contract CfdEngineLens is ICfdEngineLens {
+         uint256 marginDelta,
+         uint256 oraclePrice
+     ) external view returns (uint8 code) {
+-        return uint8(_previewOpen(account, side, sizeDelta, marginDelta, oraclePrice).invalidReason);
++        (ICfdEngineTypes.OpenPreview memory preview,) = _previewOpen(account, side, sizeDelta, marginDelta, oraclePrice);
++        return uint8(preview.invalidReason);
+     }
+ 
+     /// @notice Classifies the same open plan for commit-time and execution-only router failure policy.
+@@ -168,7 +181,8 @@ contract CfdEngineLens is ICfdEngineLens {
+         uint256 marginDelta,
+         uint256 oraclePrice
+     ) external view returns (CfdEnginePlanTypes.OpenFailurePolicyCategory category) {
+-        return _previewOpen(account, side, sizeDelta, marginDelta, oraclePrice).failureCategory;
++        (ICfdEngineTypes.OpenPreview memory preview,) = _previewOpen(account, side, sizeDelta, marginDelta, oraclePrice);
++        return preview.failureCategory;
+     }
+ 
+     /// @notice Simulates a close/decrease with caller-supplied hypothetical pool accounting depth and cash.
+@@ -252,13 +266,14 @@ contract CfdEngineLens is ICfdEngineLens {
+     /// @param marginDelta Requested margin contribution, in 6-decimal settlement token units.
+     /// @param oraclePrice Candidate execution price, with 8 decimals.
+     /// @return preview Typed open result and projected position/risk fields.
++    /// @return postEligibleEquityAssets Projected equity for open-order bounds.
+     function _previewOpen(
+         address account,
+         CfdTypes.Side side,
+         uint256 sizeDelta,
+         uint256 marginDelta,
+         uint256 oraclePrice
+-    ) internal view returns (ICfdEngineTypes.OpenPreview memory preview) {
++    ) internal view returns (ICfdEngineTypes.OpenPreview memory preview, int256 postEligibleEquityAssets) {
+         CfdEnginePlanTypes.RawSnapshot memory snap = _buildRawSnapshot(account, engineContract.pool().totalAssets());
+         CfdEnginePlanTypes.OpenDelta memory delta = _planOpen(snap, account, side, sizeDelta, marginDelta, oraclePrice);
+ 
+@@ -271,7 +286,7 @@ contract CfdEngineLens is ICfdEngineLens {
+         CfdEnginePlanTypes.OpenDelta memory delta,
+         uint256 marginDelta,
+         ICfdEnginePlanner planner
+-    ) internal pure returns (ICfdEngineTypes.OpenPreview memory preview) {
++    ) internal pure returns (ICfdEngineTypes.OpenPreview memory preview, int256 postEligibleEquityAssets) {
+         uint256 price = delta.price;
+         preview.executionPrice = price;
+         preview.sizeDelta = delta.sizeDelta;
+@@ -292,7 +307,7 @@ contract CfdEngineLens is ICfdEngineLens {
+         preview.postMarginAssets = delta.positionMarginAfterOpen;
+         preview.postEntryPrice = delta.newPosEntryPrice;
+         if (delta.revertCode == CfdEnginePlanTypes.OpenRevertCode.NUMERIC_DOMAIN_EXCEEDED) {
+-            return preview;
++            return (preview, 0);
+         }
+         preview.postVpiAccrued = snap.position.vpiAccrued + delta.posVpiAccruedDelta;
+         if (!delta.valid) {
+@@ -305,7 +320,7 @@ contract CfdEngineLens is ICfdEngineLens {
+                     10_000
+                 );
+             }
+-            return preview;
++            return (preview, 0);
+         }
+ 
+         CfdTypes.Position memory projected = _projectOpenPosition(snap.position, delta);
+@@ -317,6 +332,7 @@ contract CfdEngineLens is ICfdEngineLens {
+ 
+         preview.postUnrealizedPnlAssets = risk.unrealizedPnlAssets;
+         preview.postEquityAssets = risk.equityAssets;
++        postEligibleEquityAssets = risk.equityAssets - int256(snap.protectedPositionMarginAssets);
+         preview.maintenanceMarginAssets = risk.maintenanceMarginAssets;
+         preview.postLiquidatable = risk.liquidatable;
+         preview.postHealthBps = _healthBps(risk.equityAssets, risk.maintenanceMarginAssets);
+@@ -665,7 +681,8 @@ contract CfdEngineLens is ICfdEngineLens {
+         if (protectionId != 0) {
+             protection = protectionBook.getPositionProtection(protectionId);
+         }
+-        uint256 remaining = router.pendingOrderCounts(snap.account);
++        uint256 pendingCount = router.pendingOrderCounts(snap.account);
++        uint256 remaining = pendingCount;
+         for (uint64 orderId = router.accountHeadOrderId(snap.account); orderId != 0;) {
+             if (remaining == 0) {
+                 revert CfdEngineLens__InvalidRouterQueue();
+@@ -688,6 +705,11 @@ contract CfdEngineLens is ICfdEngineLens {
+             orderId = next;
+         }
+         uint256 released = preview.releasedCommittedMarginAssets + preview.releasedBountyAssets;
++        if (preview.refundedOrderCount != 0 && preview.refundedOrderCount == pendingCount) {
++            released += snap.protectedReleasedMarginAssets;
++            snap.protectedReleasedMarginAssets = 0;
++            snap.protectedPositionMarginAssets = 0;
++        }
+         snap.lockedBuckets.committedOrderMarginAssets -= preview.releasedCommittedMarginAssets;
+         snap.lockedBuckets.reservedSettlementAssets -= preview.releasedBountyAssets;
+         snap.lockedBuckets.totalLockedMarginAssets -= released;
+@@ -731,13 +753,7 @@ contract CfdEngineLens is ICfdEngineLens {
+         snap.poolAdditionalReservedAssets =
+             pool.pendingRecapitalizationAssets() + pool.pendingTradingRevenueAssets() + pool.unassignedAssets();
+         snap.poolQueuesTradingRevenue = pool.seniorPrincipal() == 0 && pool.juniorPrincipal() == 0;
+-        IMarginClearinghouse clearinghouse = IMarginClearinghouse(engineContract.clearinghouse());
+-        snap.accountBuckets = clearinghouse.getAccountAssetBuckets(account);
+-        snap.lockedBuckets = clearinghouse.getLockedMarginBuckets(account);
+-        snap.liquidationReserveAssets = clearinghouse.liquidationReserveAssets(account);
+-        snap.actionReserveAssets = clearinghouse.actionReserveAssets(account);
+-        snap.vpiRebateReserveAssets = clearinghouse.vpiRebateReserveAssets(account);
+-        snap.protectedExecutionBountyAssets = clearinghouse.totalBountyReservationsAssets(account);
++        CfdEngineCollateralSnapshotLib.load(snap, engineContract.clearinghouse(), account, false);
+         snap.unsettledCarryAssets = engineContract.unsettledCarryAssets(account);
+         snap.totalTraderClaimBalanceAssets = engineContract.totalTraderClaimBalanceAssets();
+         snap.traderClaimBalanceForAccount = engineContract.traderClaimBalanceAssets(account);
+diff --git a/packages/perps/src/CfdEngineOpenQuoter.sol b/packages/perps/src/CfdEngineOpenQuoter.sol
+index ec35128e..64de98e7 100644
+--- a/packages/perps/src/CfdEngineOpenQuoter.sol
++++ b/packages/perps/src/CfdEngineOpenQuoter.sol
+@@ -220,7 +220,7 @@ contract CfdEngineOpenQuoter {
+         uint256 collateralCeiling = Math.min(
+             ctx.snap.position.margin + ctx.marginDelta + ctx.snap.traderClaimBalanceForAccount, type(uint144).max
+         );
+-        int256 equity = SafeCast.toInt256(collateralCeiling) + ctx.pricePnl;
++        int256 equity = SafeCast.toInt256(collateralCeiling - ctx.snap.protectedPositionMarginAssets) + ctx.pricePnl;
+         if (equity <= 0) {
+             return 0;
+         }
+@@ -302,7 +302,9 @@ contract CfdEngineOpenQuoter {
+         if (!affordable) {
+             return false;
+         }
+-        int256 maxEquity = SafeCast.toInt256(maxMargin + ctx.snap.traderClaimBalanceForAccount) + ctx.pricePnl;
++        int256 maxEquity = SafeCast.toInt256(
++            maxMargin - ctx.snap.protectedPositionMarginAssets + ctx.snap.traderClaimBalanceForAccount
++        ) + ctx.pricePnl;
+         uint256 minInitial = Math.max(
+             Math.mulDiv(totalNotionalFloor, ctx.snap.riskParams.initMarginBps, 10_000),
+             ctx.snap.riskParams.minBountyAssets
+diff --git a/packages/perps/src/CfdEnginePlanTypes.sol b/packages/perps/src/CfdEnginePlanTypes.sol
+index 2ddbb348..ba398c96 100644
+--- a/packages/perps/src/CfdEnginePlanTypes.sol
++++ b/packages/perps/src/CfdEnginePlanTypes.sol
+@@ -95,6 +95,9 @@ library CfdEnginePlanTypes {
+     /// @param actionReserveAssets Aggregate action reserve, including VPI backing and protected execution bounties.
+     /// @param vpiRebateReserveAssets Dedicated backing for negative lifetime VPI, included in `actionReserveAssets`.
+     /// @param protectedExecutionBountyAssets Execution-bounty reservations excluded from action-charge collection.
++    /// @param protectedPositionMarginAssets Portion of active pledge protected from increases until the queue clears.
++    /// @param protectedReleasedMarginAssets Released top-ups still encumbered for the pending queue and available
++    ///        for carry and action charges on closes and liquidation.
+     /// @param unsettledCarryAssets Carry already checkpointed but not yet collected for `account`.
+     /// @param totalTraderClaimBalanceAssets Aggregate outstanding trader-claim liability.
+     /// @param traderClaimBalanceForAccount Outstanding trader claim owned by `account`.
+@@ -131,6 +134,8 @@ library CfdEnginePlanTypes {
+         uint256 actionReserveAssets;
+         uint256 vpiRebateReserveAssets;
+         uint256 protectedExecutionBountyAssets;
++        uint256 protectedPositionMarginAssets;
++        uint256 protectedReleasedMarginAssets;
+ 
+         uint256 unsettledCarryAssets;
+         uint256 totalTraderClaimBalanceAssets;
+diff --git a/packages/perps/src/CfdOrderPolicyEvaluator.sol b/packages/perps/src/CfdOrderPolicyEvaluator.sol
+index 1f664d5d..60ddc490 100644
+--- a/packages/perps/src/CfdOrderPolicyEvaluator.sol
++++ b/packages/perps/src/CfdOrderPolicyEvaluator.sol
+@@ -48,7 +48,8 @@ contract CfdOrderPolicyEvaluator is CfdOrderPolicyEvaluatorBase, ICfdOrderPolicy
+             executor,
+             executionPrice,
+             IHousePool(engine.pool()).totalAssets(),
+-            pending.executionBountyAssets
++            pending.executionBountyAssets,
++            order.isClose && IOrderRouterAccounting(router).pendingOrderCounts(order.account) == 1
+         );
+         ICfdEnginePlanner planner = ICfdEnginePlanner(engine.planner());
+         CfdEnginePlanTypes.RawSnapshot memory snapshot =
+@@ -127,7 +128,7 @@ contract CfdOrderPolicyEvaluator is CfdOrderPolicyEvaluatorBase, ICfdOrderPolicy
+         CfdEnginePlanTypes.RawSnapshot memory snapshotCopy = snapshot;
+         CfdEnginePlanTypes.CloseDelta memory deltaCopy = delta;
+         OrderV3Types.ExecutionBounds memory boundsCopy = bounds;
+-        return _evaluateClose(snapshotCopy, deltaCopy, boundsCopy, executionBountyAssets, false);
++        return _evaluateClose(snapshotCopy, deltaCopy, boundsCopy, executionBountyAssets, false, false);
+     }
+ 
+ }
+diff --git a/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol b/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
+index 0f24bc0c..d549a009 100644
+--- a/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
++++ b/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
+@@ -13,6 +13,7 @@ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
+ import {CfdEngineCollateralSnapshotLib} from "@plether/perps/libraries/CfdEngineCollateralSnapshotLib.sol";
+ import {CfdEnginePlanLib} from "@plether/perps/libraries/CfdEnginePlanLib.sol";
++import {MarginClearinghouseAccountingLib} from "@plether/perps/libraries/MarginClearinghouseAccountingLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
+ 
+ /// @dev Permissionless Engine read surface used to build policy-evaluation snapshots.
+@@ -126,6 +127,7 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         uint256 currentOraclePrice;
+         uint256 poolDepthAssets;
+         uint256 executionBountyAssets;
++        bool drainsAccountQueue;
+     }
+ 
+     function _assessOrder(
+@@ -153,8 +155,14 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         if (order.isClose) {
+             CfdEnginePlanTypes.CloseDelta memory closeDelta =
+                 planner.planClose(snapshot, order, context.currentOraclePrice);
+-            return
+-                _evaluateClose(snapshot, closeDelta, boundsCopy, context.executionBountyAssets, bountyReturnsToAccount);
++            return _evaluateClose(
++                snapshot,
++                closeDelta,
++                boundsCopy,
++                context.executionBountyAssets,
++                bountyReturnsToAccount,
++                context.drainsAccountQueue
++            );
+         }
+ 
+         CfdEnginePlanTypes.OpenDelta memory openDelta = planner.planOpen(snapshot, order, context.currentOraclePrice);
+@@ -180,12 +188,14 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         CfdEnginePlanTypes.CloseDelta memory delta,
+         OrderV3Types.ExecutionBounds memory bounds,
+         uint256 executionBountyAssets,
+-        bool bountyReturnsToAccount
++        bool bountyReturnsToAccount,
++        bool drainsAccountQueue
+     ) internal pure returns (OrderV3Types.ExecutionAssessment memory assessment) {
+         _requireValidCloseDelta(delta);
+         assessment.mode = _requireAllowedMode(snapshot, bounds.allowedExecutionModes);
+-        assessment =
+-            _buildCloseAssessment(snapshot, delta, executionBountyAssets, bountyReturnsToAccount, assessment.mode);
++        assessment = _buildCloseAssessment(
++            snapshot, delta, executionBountyAssets, bountyReturnsToAccount, assessment.mode, drainsAccountQueue
++        );
+         _enforceBounds(assessment, bounds, executionBountyAssets, delta.deletePosition);
+     }
+ 
+@@ -329,37 +339,39 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         bool bountyReturnsToAccount,
+         OrderV3Types.ExecutionMode mode
+     ) private pure returns (OrderV3Types.ExecutionAssessment memory assessment) {
+-        uint256 positiveTradeCostAssets = 0;
+-        uint256 tradeRebateAssets = 0;
+-        if (delta.tradeCostAssets >= 0) {
+-            positiveTradeCostAssets = uint256(delta.tradeCostAssets);
+-        } else {
+-            tradeRebateAssets = _negativeMagnitude(delta.tradeCostAssets);
+-        }
+-
+-        // A zero-size snapshot deliberately does not realize an inconsistent stale carry value during Engine apply.
+-        // slither-disable-next-line incorrect-equality
+-        uint256 realizedCarryAssets = snapshot.position.size == 0 ? 0 : delta.pendingCarryAssets;
+-
+         assessment.mode = mode;
+         assessment.executionNotionalAssets = delta.openState.notionalAssets;
+-        assessment.grossAccountDebitAssets = realizedCarryAssets + positiveTradeCostAssets + executionBountyAssets;
+-        assessment.actionChargeAssessedAssets = _netOpenActionCharge(realizedCarryAssets, delta.tradeCostAssets);
+-        assessment.actionChargeCollectedAssets = realizedCarryAssets + positiveTradeCostAssets;
+         assessment.explicitFeesAssets = delta.executionFeeAssets;
+         assessment.preSettlementBalanceAssets = snapshot.accountBuckets.settlementBalanceAssets;
+-
+-        uint256 postSettlementBalanceAssets = assessment.preSettlementBalanceAssets - realizedCarryAssets;
+-        if (positiveTradeCostAssets > 0) {
+-            postSettlementBalanceAssets -= positiveTradeCostAssets;
+-        } else if (tradeRebateAssets > 0) {
+-            postSettlementBalanceAssets += tradeRebateAssets;
++        {
++            uint256 positiveTradeCostAssets = 0;
++            uint256 tradeRebateAssets = 0;
++            if (delta.tradeCostAssets >= 0) {
++                positiveTradeCostAssets = uint256(delta.tradeCostAssets);
++            } else {
++                tradeRebateAssets = _negativeMagnitude(delta.tradeCostAssets);
++            }
++
++            // A zero-size snapshot deliberately does not realize an inconsistent stale carry value during Engine apply.
++            // slither-disable-next-line incorrect-equality
++            uint256 realizedCarryAssets = snapshot.position.size == 0 ? 0 : delta.pendingCarryAssets;
++
++            assessment.grossAccountDebitAssets = realizedCarryAssets + positiveTradeCostAssets + executionBountyAssets;
++            assessment.actionChargeAssessedAssets = _netOpenActionCharge(realizedCarryAssets, delta.tradeCostAssets);
++            assessment.actionChargeCollectedAssets = realizedCarryAssets + positiveTradeCostAssets;
++            assessment.carryAssets = realizedCarryAssets;
++
++            uint256 postSettlementBalanceAssets = assessment.preSettlementBalanceAssets - realizedCarryAssets;
++            if (positiveTradeCostAssets > 0) {
++                postSettlementBalanceAssets -= positiveTradeCostAssets;
++            } else if (tradeRebateAssets > 0) {
++                postSettlementBalanceAssets += tradeRebateAssets;
++            }
++            assessment.postSettlementBalanceAssets =
++                _settlementAfterBounty(postSettlementBalanceAssets, executionBountyAssets, bountyReturnsToAccount);
+         }
+-        assessment.postSettlementBalanceAssets =
+-            _settlementAfterBounty(postSettlementBalanceAssets, executionBountyAssets, bountyReturnsToAccount);
+ 
+         assessment.vpiAssets = delta.posVpiAccruedDelta;
+-        assessment.carryAssets = realizedCarryAssets;
+         assessment.executionFeeAssets = delta.executionFeeAssets;
+         assessment.preTraderClaimAssets = snapshot.traderClaimBalanceForAccount;
+         assessment.postTraderClaimAssets = snapshot.traderClaimBalanceForAccount;
+@@ -379,7 +391,8 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+             delta.newPosEntryCostAssetAtoms,
+             delta.price,
+             snapshot.capPrice,
+-            assessment.postPositionMarginAssets + assessment.postTraderClaimAssets,
++            assessment.postPositionMarginAssets - snapshot.protectedPositionMarginAssets
++                + assessment.postTraderClaimAssets,
+             0
+         );
+         assessment.postPositionEquityAssets = riskState.equityAssets;
+@@ -391,7 +404,8 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         CfdEnginePlanTypes.CloseDelta memory delta,
+         uint256 executionBountyAssets,
+         bool bountyReturnsToAccount,
+-        OrderV3Types.ExecutionMode mode
++        OrderV3Types.ExecutionMode mode,
++        bool drainsAccountQueue
+     ) private pure returns (OrderV3Types.ExecutionAssessment memory assessment) {
+         assessment.mode = mode;
+         assessment.close = OrderV3Types.CloseEconomics({
+@@ -444,6 +458,12 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         uint256 lockedAfter = delta.posMarginAfter + snapshot.liquidationReserveAssets
+             - delta.liquidationReserveReleaseAssets + snapshot.lockedBuckets.committedOrderMarginAssets
+             - delta.actionCommittedMarginConsumedAssets + actionReserveAfter;
++        if (
++            !drainsAccountQueue
++                && (snapshot.protectedPositionMarginAssets != 0 || snapshot.protectedReleasedMarginAssets != 0)
++        ) {
++            lockedAfter += _protectedReleasedAfterClose(snapshot, delta);
++        }
+         assessment.close.postFreeSettlementAssets = assessment.postSettlementBalanceAssets > lockedAfter
+             ? assessment.postSettlementBalanceAssets - lockedAfter
+             : 0;
+@@ -471,6 +491,41 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         assessment.postLeverageBps = _postLeverageBps(riskState.currentNotionalAssets, riskState.equityAssets);
+     }
+ 
++    /// @dev Reconciles the released balance using the plan's collected amounts, then adds any newly released protection.
++    function _protectedReleasedAfterClose(
++        CfdEnginePlanTypes.RawSnapshot memory snapshot,
++        CfdEnginePlanTypes.CloseDelta memory delta
++    ) private pure returns (uint256) {
++        uint256 carryFromPledge = Math.min(snapshot.position.margin, delta.realizedCarryAssets);
++        uint256 releasedRemaining;
++        {
++            uint256 carryAfterPledge = delta.realizedCarryAssets - carryFromPledge;
++            uint256 freeBefore = snapshot.accountBuckets.freeSettlementAssets;
++            uint256 carryFromFree = Math.min(freeBefore, carryAfterPledge);
++            releasedRemaining = snapshot.protectedReleasedMarginAssets - (carryAfterPledge - carryFromFree);
++
++            uint256 releasedVpi = delta.vpiRebateReserveBeforeAssets - delta.vpiRebateReserveAfterAssets
++                - delta.vpiRebateReserveConsumedAssets;
++            uint256 freeForAction = freeBefore - carryFromFree + releasedVpi;
++            if (delta.deletePosition) {
++                freeForAction += delta.liquidationReserveReleaseAssets;
++            }
++            uint256 actionFromFreeAndProtected = delta.actionChargeCollectedAssets
++                - delta.vpiRebateReserveConsumedAssets - delta.actionReserveConsumedAssets
++                - delta.actionCommittedMarginConsumedAssets - delta.actionChargeFromReleasedMarginAssets;
++            releasedRemaining -= Math.saturatingSub(actionFromFreeAndProtected, freeForAction);
++        }
++
++        uint256 pledgeAfterLoss = snapshot.position.margin - carryFromPledge - delta.pricePnlPledgeConsumedAssets;
++        return releasedRemaining
++            + MarginClearinghouseAccountingLib.protectedCloseRelease(
++            pledgeAfterLoss,
++            Math.min(pledgeAfterLoss, snapshot.protectedPositionMarginAssets),
++            delta.safeMarginReleaseAssets,
++            delta.actionChargeFromReleasedMarginAssets
++        );
++    }
++
+     function _includeCommitment(
+         OrderV3Types.ExecutionAssessment memory assessment,
+         CfdEnginePlanTypes.CloseCommitment memory effects,
+diff --git a/packages/perps/src/MarginClearinghouse.sol b/packages/perps/src/MarginClearinghouse.sol
+index 484a6d59..5295fcb6 100644
+--- a/packages/perps/src/MarginClearinghouse.sol
++++ b/packages/perps/src/MarginClearinghouse.sol
+@@ -9,6 +9,7 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
+ import {ICfdEngineCore} from "@plether/perps/interfaces/ICfdEngineCore.sol";
+ import {IMarginAccount} from "@plether/perps/interfaces/IMarginAccount.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
++import {IOrderRouterAccounting} from "@plether/perps/interfaces/IOrderRouterAccounting.sol";
+ import {IWithdrawGuard} from "@plether/perps/interfaces/IWithdrawGuard.sol";
+ import {MarginClearinghouseAccountingLib} from "@plether/perps/libraries/MarginClearinghouseAccountingLib.sol";
+ 
+@@ -43,6 +44,14 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+     mapping(address => uint256) internal settlementBalances;
+ 
+     mapping(address => uint256) internal positionMarginAssets;
++
++    struct ProtectedTopUp {
++        uint256 pledgedAssets;
++        uint256 releasedAssets;
++    }
++    // Released pledge remains locked until the queue drains, even if a close leaves the account flat.
++    mapping(address => ProtectedTopUp) public protectedTopUps;
++
+     mapping(address => uint256) internal committedOrderMarginAssets;
+     mapping(address => uint256) internal reservedSettlementAssets;
+     /// @dev Mandatory negative-lifetime-VPI floor contained inside `reservedSettlementAssets`; never counted twice.
+@@ -61,6 +70,9 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         bountyReservations;
+     mapping(address => uint256) public totalBountyReservationsAssets;
+ 
++    /// @notice Records the protected balances after a custody change.
++    event ProtectedTopUpUpdated(address indexed account, uint256 pledgedAssets, uint256 releasedAssets);
++
+     error MarginClearinghouse__InvalidBountyReservation();
+     event BountyReservationUpdated(
+         IMarginClearinghouse.BountyKind indexed kind, uint64 indexed id, address indexed account, uint256 amountAssets
+@@ -505,8 +517,8 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+     }
+ 
+     /// @notice Returns the account's settlement balance and its typed locked/free margin breakdown.
+-    /// @dev `otherLockedMarginAssets` combines liquidation, committed-order, and action-reserve margin. Every amount is in
+-    ///      six-decimal settlement token units; unrealized PnL and engine withdrawal guards are not included.
++    /// @dev `otherLockedMarginAssets` combines liquidation reserves, committed-order margin, action reserves, and
++    ///      released protected top-ups. Amounts are in six-decimal settlement token units and describe custody.
+     /// @param account Account to inspect
+     /// @return buckets Settlement balance, total locked, position locked, other locked, and free settlement amounts
+     function getAccountAssetBuckets(
+@@ -529,6 +541,9 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         buckets.freeSettlementAssets = buckets.settlementBalanceAssets > buckets.totalLockedAssets
+             ? buckets.settlementBalanceAssets - buckets.totalLockedAssets
+             : 0;
++        ProtectedTopUp storage topUp = protectedTopUps[account];
++        buckets.protectedPledgeAssets = topUp.pledgedAssets;
++        buckets.protectedReleasedAssets = topUp.releasedAssets;
+     }
+ 
+     function pnlPledgeAssets(
+@@ -537,6 +552,12 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         return positionMarginAssets[account];
+     }
+ 
++    function eligiblePositionMarginAssets(
++        address account
++    ) external view returns (uint256) {
++        return positionMarginAssets[account] - protectedTopUps[account].pledgedAssets;
++    }
++
+     function liquidationReserveAssets(
+         address account
+     ) external view returns (uint256) {
+@@ -577,6 +598,28 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         _lockMargin(account, IMarginClearinghouse.MarginBucket.Position, amountAssets);
+     }
+ 
++    /// @notice Pledges an owner top-up for liquidation while protecting it from the live order queue.
++    function lockPositionTopUp(
++        address account,
++        uint256 amountAssets
++    ) external onlyEngine {
++        _lockMargin(account, IMarginClearinghouse.MarginBucket.Position, amountAssets);
++        address router = ICfdEngineCore(engine).orderRouter();
++        if (router.code.length != 0 && IOrderRouterAccounting(router).pendingOrderCounts(account) != 0) {
++            ProtectedTopUp storage topUp = protectedTopUps[account];
++            topUp.pledgedAssets += amountAssets;
++            emit ProtectedTopUpUpdated(account, topUp.pledgedAssets, topUp.releasedAssets);
++        }
++    }
++
++    /// @notice Makes the protected top-up ordinary pledge or free settlement after queue cleanup.
++    function releaseProtectedTopUp(
++        address account
++    ) external onlyEngine {
++        delete protectedTopUps[account];
++        emit ProtectedTopUpUpdated(account, 0, 0);
++    }
++
+     /// @notice Decreases an account's active-position margin bucket by an exact amount.
+     /// @dev Callable only by the engine or its reported settlement sidecar. The settlement balance is unchanged, and
+     ///      the call reverts rather than clamping when `amountAssets` exceeds the position-margin bucket. This
+@@ -600,15 +643,36 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         uint256 cashChargeAfterVpi,
+         uint256 vpiRelease
+     ) external onlyOperator {
+-        uint256 reserve = _spendableActionReserveAssets(account);
+-        uint256 afterReserve = cashChargeAfterVpi > reserve ? cashChargeAfterVpi - reserve : 0;
+-        uint256 free = getFreeBuyingPowerAssets(account) + vpiRelease;
+-        uint256 needed = afterReserve > free ? afterReserve - free : 0;
+-        uint256 expected = needed < safeRelease ? needed : safeRelease;
+-        if (fromReleased != expected || netRelease != safeRelease - expected) {
+-            revert MarginClearinghouse__ActionReserveMismatch();
++        {
++            uint256 reserve = _spendableActionReserveAssets(account);
++            uint256 afterReserve = cashChargeAfterVpi > reserve ? cashChargeAfterVpi - reserve : 0;
++            uint256 free = getFreeBuyingPowerAssets(account) + vpiRelease;
++            uint256 needed = afterReserve > free ? afterReserve - free : 0;
++            uint256 expected = needed < safeRelease ? needed : safeRelease;
++            if (fromReleased != expected || netRelease != safeRelease - expected) {
++                revert MarginClearinghouse__ActionReserveMismatch();
++            }
+         }
++        uint256 protectedRelease = MarginClearinghouseAccountingLib.protectedCloseRelease(
++            positionMarginAssets[account], protectedTopUps[account].pledgedAssets, safeRelease, fromReleased
++        );
+         _unlockMargin(account, IMarginClearinghouse.MarginBucket.Position, safeRelease);
++        if (protectedRelease != 0) {
++            ProtectedTopUp storage topUp = protectedTopUps[account];
++            topUp.releasedAssets += protectedRelease;
++            emit ProtectedTopUpUpdated(account, topUp.pledgedAssets, topUp.releasedAssets);
++        }
++    }
++
++    function _consumeReleasedTopUp(
++        address account,
++        uint256 amountAssets
++    ) private {
++        if (amountAssets != 0) {
++            ProtectedTopUp storage topUp = protectedTopUps[account];
++            topUp.releasedAssets -= amountAssets;
++            emit ProtectedTopUpUpdated(account, topUp.pledgedAssets, topUp.releasedAssets);
++        }
+     }
+ 
+     /// @notice Locks free settlement as committed-order margin and records it against a unique order id.
+@@ -906,7 +970,7 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         emit AssetSeized(account, settlementAsset, amountAssets, recipient);
+     }
+ 
+-    /// @notice Collects an action charge from spendable action reserve, free settlement, then committed order margin.
++    /// @notice Collects a reducing action charge from reserve, free settlement, released top-ups, then order margin.
+     /// @dev Negative-VPI backing and clearinghouse-attributed execution bounties remain protected in the shared action-reserve
+     ///      bucket. The caller supplies the exact planned reserve and committed-margin split so a state mismatch
+     ///      reverts. Committed order margin is consumed in clearinghouse FIFO order. Locked PnL pledge and liquidation
+@@ -921,7 +985,8 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         address protocolTreasury,
+         uint256 protocolFeeAssets
+     ) external onlyOperator returns (uint256 collectedAssets, uint256 protocolFeeCreditedAssets) {
+-        collectedAssets = _validateActionChargeConsumption(
++        uint256 releasedTopUpConsumed;
++        (collectedAssets, releasedTopUpConsumed) = _validateActionChargeConsumption(
+             account, chargeAssets, actionReserveConsumedAssets, actionCommittedMarginConsumedAssets
+         );
+         if (collectedAssets == 0) {
+@@ -934,6 +999,7 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+                 account, IMarginClearinghouse.MarginBucket.ReservedSettlement, actionReserveConsumedAssets
+             );
+         }
++        _consumeReleasedTopUp(account, releasedTopUpConsumed);
+         if (actionCommittedMarginConsumedAssets > 0) {
+             uint256 consumedCommittedMarginAssets =
+                 _consumeAccountOrderReservations(account, actionCommittedMarginConsumedAssets, true);
+@@ -951,25 +1017,29 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         uint256 chargeAssets,
+         uint256 actionReserveConsumedAssets,
+         uint256 actionCommittedMarginConsumedAssets
+-    ) private view returns (uint256 collectedAssets) {
++    ) private view returns (uint256 collectedAssets, uint256 releasedTopUpConsumed) {
+         uint256 actionReserveAvailableAssets = _spendableActionReserveAssets(account);
+         uint256 freeSettlementAvailableAssets = getFreeBuyingPowerAssets(account);
+-        uint256 eligibleAssets =
+-            actionReserveAvailableAssets + freeSettlementAvailableAssets + committedOrderMarginAssets[account];
++        uint256 releasedTopUpAvailable = protectedTopUps[account].releasedAssets;
++        uint256 liquidAssets = freeSettlementAvailableAssets + releasedTopUpAvailable;
++        uint256 eligibleAssets = actionReserveAvailableAssets + liquidAssets + committedOrderMarginAssets[account];
+         collectedAssets = chargeAssets < eligibleAssets ? chargeAssets : eligibleAssets;
+ 
+         uint256 expectedActionReserveConsumedAssets =
+             collectedAssets < actionReserveAvailableAssets ? collectedAssets : actionReserveAvailableAssets;
+         uint256 chargeAfterReserveAssets = collectedAssets - expectedActionReserveConsumedAssets;
+-        uint256 expectedCommittedMarginConsumedAssets = chargeAfterReserveAssets > freeSettlementAvailableAssets
+-            ? chargeAfterReserveAssets - freeSettlementAvailableAssets
+-            : 0;
++        uint256 expectedCommittedMarginConsumedAssets =
++            chargeAfterReserveAssets > liquidAssets ? chargeAfterReserveAssets - liquidAssets : 0;
+         if (
+             actionReserveConsumedAssets != expectedActionReserveConsumedAssets
+                 || actionCommittedMarginConsumedAssets != expectedCommittedMarginConsumedAssets
+         ) {
+             revert MarginClearinghouse__ActionReserveMismatch();
+         }
++        uint256 chargeAfterFree = chargeAfterReserveAssets > freeSettlementAvailableAssets
++            ? chargeAfterReserveAssets - freeSettlementAvailableAssets
++            : 0;
++        releasedTopUpConsumed = chargeAfterFree - expectedCommittedMarginConsumedAssets;
+     }
+ 
+     function _spendableActionReserveAssets(
+@@ -1102,7 +1172,7 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         }
+     }
+ 
+-    /// @notice Collects carry from canonical active position margin first, then free settlement.
++    /// @notice Collects carry from eligible position margin first, then free settlement.
+     /// @dev Callable only by the engine or its reported settlement sidecar. Consumption is planned from canonical
+     ///      stored buckets. Other locked buckets and trader claims remain protected; the caller retains uncovered
+     ///      carry until subsequent collection or terminal recovery/waiver.
+@@ -1121,12 +1191,41 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         onlyOperator
+         returns (uint256 marginConsumedAssets, uint256 freeSettlementConsumedAssets, uint256 uncoveredAssets)
+     {
++        return _consumeSettlementLoss(account, lossAssets, recipient, false);
++    }
++
++    /// @notice Collects funded carry from eligible pledge and free settlement.
++    /// @dev Reducing settlement can use the full pledge and then debit released top-ups after free settlement.
++    function consumePositionCarry(
++        address account,
++        uint256 lossAssets,
++        address recipient,
++        bool includeProtected
++    )
++        external
++        onlyEngine
++        returns (uint256 marginConsumedAssets, uint256 freeSettlementConsumedAssets, uint256 uncoveredAssets)
++    {
++        return _consumeSettlementLoss(account, lossAssets, recipient, includeProtected);
++    }
++
++    function _consumeSettlementLoss(
++        address account,
++        uint256 lossAssets,
++        address recipient,
++        bool includeProtected
++    ) private returns (uint256 marginConsumedAssets, uint256 freeSettlementConsumedAssets, uint256 uncoveredAssets) {
+         if (lossAssets == 0) {
+             return (0, 0, 0);
+         }
+ 
+         MarginClearinghouseAccountingLib.SettlementConsumption memory consumption =
+-            _planCarryLossConsumption(account, lossAssets);
++            MarginClearinghouseAccountingLib.planCarryLossConsumption(
++                _buildAccountAssetBuckets(account),
++                lossAssets,
++                includeProtected ? 0 : protectedTopUps[account].pledgedAssets,
++                includeProtected ? protectedTopUps[account].releasedAssets : 0
++            );
+         freeSettlementConsumedAssets = consumption.freeSettlementConsumedAssets;
+         marginConsumedAssets = consumption.activeMarginConsumedAssets;
+         uncoveredAssets = consumption.uncoveredAssets;
+@@ -1138,6 +1237,7 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+                 account, IMarginClearinghouse.MarginBucket.Position, mutation.positionMarginUnlockedAssets
+             );
+         }
++        _consumeReleasedTopUp(account, mutation.otherLockedMarginUnlockedAssets);
+ 
+         uint256 totalConsumedAssets = mutation.settlementDebitAssets;
+         if (totalConsumedAssets == 0) {
+@@ -1293,17 +1393,10 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+             positionMarginAssets[account],
+             liquidationReserveBalances[account],
+             committedOrderMarginAssets[account],
+-            reservedSettlementAssets[account]
++            reservedSettlementAssets[account] + protectedTopUps[account].releasedAssets
+         );
+     }
+ 
+-    function _planCarryLossConsumption(
+-        address account,
+-        uint256 lossAssets
+-    ) internal view returns (MarginClearinghouseAccountingLib.SettlementConsumption memory consumption) {
+-        return MarginClearinghouseAccountingLib.planCarryLossConsumption(_buildAccountAssetBuckets(account), lossAssets);
+-    }
+-
+     function _routeSettlementDebit(
+         address account,
+         uint256 amountAssets,
+@@ -1709,6 +1802,11 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+     ) internal {
+         if (bucket == IMarginClearinghouse.MarginBucket.Position) {
+             positionMarginAssets[account] = amountAssets;
++            ProtectedTopUp storage topUp = protectedTopUps[account];
++            if (topUp.pledgedAssets > amountAssets) {
++                topUp.pledgedAssets = amountAssets;
++                emit ProtectedTopUpUpdated(account, amountAssets, topUp.releasedAssets);
++            }
+         } else if (bucket == IMarginClearinghouse.MarginBucket.CommittedOrder) {
+             committedOrderMarginAssets[account] = amountAssets;
+         } else if (bucket == IMarginClearinghouse.MarginBucket.ReservedSettlement) {
+@@ -1724,7 +1822,7 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+         address account
+     ) internal view returns (uint256) {
+         return positionMarginAssets[account] + liquidationReserveBalances[account] + committedOrderMarginAssets[account]
+-            + reservedSettlementAssets[account];
++            + reservedSettlementAssets[account] + protectedTopUps[account].releasedAssets;
+     }
+ 
+     /// @notice Moves already-reserved settlement value between two internal clearinghouse accounts.
+@@ -1779,7 +1877,7 @@ contract MarginClearinghouse is IMarginAccount, Ownable2Step, ReentrancyGuardTra
+ 
+     /// @notice Returns the total locked settlement token margin across all buckets for an account.
+     /// @param account Account to inspect
+-    /// @return Sum of position, liquidation-reserve, committed-order, and reserved-settlement margin in settlement token units
++    /// @return Total position margin, liquidation reserves, committed-order margin, action reserves, and released top-ups
+     function lockedMarginAssets(
+         address account
+     ) external view returns (uint256) {
+diff --git a/packages/perps/src/OrderLifecycleBook.sol b/packages/perps/src/OrderLifecycleBook.sol
+index 41b400aa..f6e10065 100644
+--- a/packages/perps/src/OrderLifecycleBook.sol
++++ b/packages/perps/src/OrderLifecycleBook.sol
+@@ -452,6 +452,14 @@ contract OrderLifecycleBook is IOrderLifecycleBook {
+         delete _pendingIntents[receipt.orderId];
+         delete _protectionAttempts[receipt.orderId];
+ 
++        // The router unlinks the order before finalizing its receipt. The engine checks that the account queue is empty.
++        if (CLEARINGHOUSE.code.length != 0) {
++            (uint256 pledged, uint256 released) = IMarginClearinghouse(CLEARINGHOUSE).protectedTopUps(receipt.account);
++            if (pledged != 0 || released != 0) {
++                ICfdEngineCore(ENGINE).releaseProtectedTopUp(receipt.account);
++            }
++        }
++
+         emit OrderFinalized(
+             receipt.orderId, receipt.account, receipt.clientOrderId, receiptHash, terminalBlock, terminalTime, receipt
+         );
+diff --git a/packages/perps/src/OrderV3Types.sol b/packages/perps/src/OrderV3Types.sol
+index db48530f..c2cec60f 100644
+--- a/packages/perps/src/OrderV3Types.sol
++++ b/packages/perps/src/OrderV3Types.sol
+@@ -207,6 +207,7 @@ library OrderV3Types {
+         uint256 postTraderClaimAssets;
+         uint256 postPositionSize;
+         uint256 postPositionMarginAssets;
++        /// @notice For opens, equity and leverage are measured with the collateral eligible at execution.
+         int256 postPositionEquityAssets;
+         uint256 postLeverageBps;
+         CloseEconomics close;
+@@ -245,6 +246,7 @@ library OrderV3Types {
+         uint256 postTraderClaimBalanceAssets;
+         uint256 postPositionSize;
+         uint256 postPositionMarginAssets;
++        /// @notice For opens, the equity and leverage used to check the committed order bounds.
+         int256 postPositionEquityAssets;
+         uint256 postLeverageBps;
+         CloseEconomics close;
+diff --git a/packages/perps/src/PerpsPublicLens.sol b/packages/perps/src/PerpsPublicLens.sol
+index afcc7bd5..a0f3aae8 100644
+--- a/packages/perps/src/PerpsPublicLens.sol
++++ b/packages/perps/src/PerpsPublicLens.sol
+@@ -144,10 +144,9 @@ contract PerpsPublicLens is IPerpsTraderViews, IPerpsLPViews, IProtocolViews {
+ 
+     /// @notice Returns equity, withdrawal capacity, pending reservations, and position risk for an account.
+     /// @dev For an open position, exact price-risk equity is post-carry pledge plus same-account claim plus exact PnL.
+-    ///      Carry is projected from active margin first, then free settlement. The reduced pledge affects price health;
+-    ///      an uncovered remainder independently marks the account liquidatable. Negative VPI must have full
+-    ///      dedicated-reserve backing; an underfunded floor also marks the account liquidatable, while excess reserve
+-    ///      never adds price collateral. Negative net equity is floored at zero. Without a position, clearinghouse
++    ///      Liquidation projects carry collection from active margin, then free settlement, then released top-ups.
++    ///      The remaining pledge determines price health. Uncovered carry or an underfunded negative-VPI reserve
++    ///      independently marks the account liquidatable. Negative net equity is floored at zero. Without a position, clearinghouse
+     ///      account equity is returned. Monetary fields use 6-decimal settlement token units.
+     /// @param account Canonical perps account to inspect.
+     /// @return viewData Trader account summary derived from the account lens and router.
+diff --git a/packages/perps/src/interfaces/AccountLensViewTypes.sol b/packages/perps/src/interfaces/AccountLensViewTypes.sol
+index cfb1913e..ed9ac8d6 100644
+--- a/packages/perps/src/interfaces/AccountLensViewTypes.sol
++++ b/packages/perps/src/interfaces/AccountLensViewTypes.sol
+@@ -12,7 +12,8 @@ library AccountLensViewTypes {
+     /// @param settlementBalanceAssets Total clearinghouse settlement balance, including encumbered settlement.
+     /// @param freeSettlementAssets Settlement balance not assigned to a typed locked-margin bucket.
+     /// @param activePositionMarginAssets Locked margin backing the account's live position.
+-    /// @param otherLockedMarginAssets Locked liquidation-reserve, committed-order, and reserved-settlement margin.
++    /// @param otherLockedMarginAssets Locked liquidation reserve, committed-order margin, reserved settlement,
++    ///        and released top-ups.
+     /// @param executionBountyReserveAssets Clearinghouse-custodied settlement attributed to router execution bounties.
+     /// @param committedMarginAssets Margin committed through the router to pending open or increase orders.
+     /// @param traderClaimBalanceAssets Unpaid trader value recorded as a protocol claim.
+@@ -34,7 +35,8 @@ library AccountLensViewTypes {
+     /// @param settlementBalanceAssets Total clearinghouse settlement balance, including encumbered settlement.
+     /// @param freeSettlementAssets Settlement balance not assigned to a typed locked-margin bucket.
+     /// @param activePositionMarginAssets Locked margin backing the account's live position.
+-    /// @param otherLockedMarginAssets Locked liquidation-reserve, committed-order, and reserved-settlement margin.
++    /// @param otherLockedMarginAssets Locked liquidation reserve, committed-order margin, reserved settlement,
++    ///        and released top-ups.
+     /// @param positionMarginBucketAssets Canonical clearinghouse position-margin bucket.
+     /// @param committedOrderMarginBucketAssets Canonical clearinghouse pending-order margin bucket.
+     /// @param reservedSettlementBucketAssets Canonical clearinghouse reserved-settlement bucket.
+@@ -56,8 +58,8 @@ library AccountLensViewTypes {
+     /// @param entryPrice Average position entry price, with 8 decimals.
+     /// @param unrealizedPnlAssets Mark-to-market PnL at the cached engine mark, excluding pending carry and VPI.
+     /// @param netEquityAssets Exact price-risk equity from projected post-carry PnL pledge, same-account claim, and
+-    ///        unrealized price PnL. VPI, generic settlement, and action reserves are excluded. Carry uncovered by both
+-    ///        margin and free settlement and an underfunded negative-VPI reserve independently fail health checks.
++    ///        unrealized price PnL. Carry left uncovered after projecting liquidation collection, or an underfunded
++    ///        negative-VPI reserve, independently fails the health check.
+     /// @param liquidatable Whether exact price risk breaches the active margin requirement, projected carry remains
+     ///        uncovered, or the negative-VPI reserve is underfunded. This cached-mark diagnostic does not validate
+     ///        mark freshness; the liquidation planner rejects an underfunded VPI reserve before settlement.
+diff --git a/packages/perps/src/interfaces/ICfdEngineCore.sol b/packages/perps/src/interfaces/ICfdEngineCore.sol
+index 83715c83..cbff4ff0 100644
+--- a/packages/perps/src/interfaces/ICfdEngineCore.sol
++++ b/packages/perps/src/interfaces/ICfdEngineCore.sol
+@@ -174,6 +174,10 @@ interface ICfdEngineCore is ICfdEngineTypes {
+         uint64 publishTime
+     ) external;
+ 
++    function releaseProtectedTopUp(
++        address account
++    ) external;
++
+     /// @notice Protocol cap price (8 decimals). Oracle prices are clamped to this.
+     /// @return Maximum supported oracle price
+     function CAP_PRICE() external view returns (uint256);
+diff --git a/packages/perps/src/interfaces/ICfdEngineLens.sol b/packages/perps/src/interfaces/ICfdEngineLens.sol
+index 6c881a40..d76b66e4 100644
+--- a/packages/perps/src/interfaces/ICfdEngineLens.sol
++++ b/packages/perps/src/interfaces/ICfdEngineLens.sol
+@@ -18,10 +18,13 @@ interface ICfdEngineLens {
+     /// @param preview Preview of the maximum; for zero capacity, diagnostics at the minimum notional-admissible size
+     ///        (one quantum for zero price). In that case preview.sizeDelta is the attempted size, not zero.
+     /// @param limitingReason Planner rejection at maxSizeDelta + SIZE_QUANTUM; for zero capacity, preview.invalidReason.
++    /// @param postEligibleEquityAssets Projected equity for open order bounds, excluding protected top-up pledge.
++    ///        Available only for a valid plan.
+     struct MaxOpenQuote {
+         uint256 maxSizeDelta;
+         ICfdEngineTypes.OpenPreview preview;
+         CfdEnginePlanTypes.OpenRevertCode limitingReason;
++        int256 postEligibleEquityAssets;
+     }
+ 
+     /// @notice Account-queue corruption prevents bounded Router-aware preview traversal.
+@@ -61,7 +64,8 @@ interface ICfdEngineLens {
+     /// @notice Previews an open/increase against current pool depth.
+     /// @dev This is read-only and uses the caller-supplied oracle price; it does not ingest Pyth
+     ///      updates, fetch Hermes data, validate timing/freshness, or mutate engine mark state. Uses current effective
+-    ///      `HousePool.totalAssets()` and clamps execution economics to `CAP_PRICE`.
++    ///      `HousePool.totalAssets()` and clamps execution economics to `CAP_PRICE`. Use
++    ///      `previewOpenWithEligibleEquity` for the equity used to set order bounds.
+     /// @param account Account that would open or increase the position
+     /// @param side Position side
+     /// @param sizeDelta Position size delta (18 decimals)
+@@ -76,6 +80,23 @@ interface ICfdEngineLens {
+         uint256 oraclePrice
+     ) external view returns (ICfdEngineTypes.OpenPreview memory preview);
+ 
++    /// @notice Returns the standard open preview and the equity used for order bounds.
++    /// @dev Uses the same snapshot and plan as `previewOpen`.
++    /// @param account Account that would open or increase the position
++    /// @param side Position side
++    /// @param sizeDelta Position size delta (18 decimals)
++    /// @param marginDelta Margin supplied with the hypothetical order in settlement token
++    /// @param oraclePrice Candidate execution price (8 decimals)
++    /// @return preview Standard open preview, including full position equity for health and liquidation diagnostics
++    /// @return postEligibleEquityAssets Projected equity excluding protected top-up pledge. Zero for an invalid plan.
++    function previewOpenWithEligibleEquity(
++        address account,
++        CfdTypes.Side side,
++        uint256 sizeDelta,
++        uint256 marginDelta,
++        uint256 oraclePrice
++    ) external view returns (ICfdEngineTypes.OpenPreview memory preview, int256 postEligibleEquityAssets);
++
+     /// @notice Quotes the largest planner-valid open/increase at current pool depth.
+     /// @dev Uses carry-adjusted bounds and an interval search that supports disconnected valid ranges. Returns an
+     ///      exact, quantum-aligned result or explicitly reverts on search-budget exhaustion. Uses the same read-only
+@@ -86,7 +107,7 @@ interface ICfdEngineLens {
+     /// @param side Position side
+     /// @param marginDelta Margin supplied with the hypothetical order in settlement token
+     /// @param oraclePrice Candidate execution price (8 decimals)
+-    /// @return quote Largest planner-valid increase, its complete preview, and a limiting rejection code
++    /// @return quote Largest planner-valid increase, its preview, the limiting rejection code, and eligible equity
+     function quoteMaxOpen(
+         address account,
+         CfdTypes.Side side,
+diff --git a/packages/perps/src/interfaces/ICfdEngineTypes.sol b/packages/perps/src/interfaces/ICfdEngineTypes.sol
+index c5fcc2a0..b1923fd1 100644
+--- a/packages/perps/src/interfaces/ICfdEngineTypes.sol
++++ b/packages/perps/src/interfaces/ICfdEngineTypes.sol
+@@ -157,6 +157,8 @@ interface ICfdEngineTypes {
+     /// @notice Emitted when nonzero carry due is evaluated; collected value follows the HousePool claimant path.
+     /// @dev Collected value may be zero when no backing is available. Claim and bounty credits occur afterward
+     ///      and can cover retained arrears at a later checkpoint.
++    ///      Released top-ups collected equal `realizedCarryAssets - freeSettlementConsumedAssets - marginConsumedAssets`.
++    ///      The clearinghouse emits `ProtectedTopUpUpdated` when the protected balance changes.
+     /// @param account Position account paying carry.
+     /// @param realizedCarryAssets Total carry collected in settlement token.
+     /// @param freeSettlementConsumedAssets Portion collected from free settlement, in settlement token.
+@@ -175,9 +177,11 @@ interface ICfdEngineTypes {
+     ///      collateral. `closeReachableAssets` is the legacy free-settlement value. Liquidation reachability may include
+     ///      locked value that liquidation can release; the terminal price collectible cap is a separate exact domain.
+     /// @param settlementBalanceAssets Total clearinghouse settlement balance, including locked buckets.
+-    /// @param lockedMarginAssets Sum of active-position, liquidation-reserve, committed-order, and reserved-settlement buckets.
++    /// @param lockedMarginAssets Sum of active-position margin, liquidation reserve, committed-order margin,
++    ///        reserved settlement, and released top-ups.
+     /// @param activePositionMarginAssets Clearinghouse custody bucket backing the live position.
+-    /// @param otherLockedMarginAssets Sum of liquidation-reserve, committed-order, and reserved-settlement buckets.
++    /// @param otherLockedMarginAssets Sum of liquidation reserve, committed-order margin, reserved settlement,
++    ///        and released top-ups.
+     /// @param freeSettlementAssets Settlement balance not assigned to any locked bucket.
+     /// @param closeReachableAssets Legacy close reachability value, exactly equal to `freeSettlementAssets`.
+     /// @param liquidationReachableSettlementAssets Settlement balance available to liquidation after excluding
+diff --git a/packages/perps/src/interfaces/IMarginClearinghouse.sol b/packages/perps/src/interfaces/IMarginClearinghouse.sol
+index a0e5c642..ecc16c5a 100644
+--- a/packages/perps/src/interfaces/IMarginClearinghouse.sol
++++ b/packages/perps/src/interfaces/IMarginClearinghouse.sol
+@@ -161,15 +161,21 @@ interface IMarginClearinghouse {
+         uint256 vpiRebateReserveAssets;
+         uint256 totalLockedAssets;
+         uint256 freeSettlementAssets;
++        /// @notice Protected top-ups still pledged to the active position, included in `pnlPledgeAssets`.
++        uint256 protectedPledgeAssets;
++        /// @notice Protected top-ups released by a close, included in `totalLockedAssets` and available for
++        ///         risk-reducing carry and action charges.
++        uint256 protectedReleasedAssets;
+     }
+ 
+     /// @notice Legacy three-field locked-margin split for one clearinghouse account.
+-    /// @dev Prefer `PnlIsolationBuckets` for the canonical four-bucket view. The legacy named fields omit liquidation
+-    ///      reserve, while `totalLockedMarginAssets` still includes it so free-equity calculations remain conservative.
++    /// @dev Prefer `PnlIsolationBuckets` for the canonical split. The legacy total includes liquidation reserve
++    ///      and released top-ups in addition to the separately named buckets.
+     /// @param positionMarginAssets Margin backing the active position.
+     /// @param committedOrderMarginAssets Aggregate margin backing active order reservations.
+     /// @param reservedSettlementAssets Settlement protected from generic order and position release paths.
+-    /// @param totalLockedMarginAssets Sum of PnL pledge, liquidation reserve, order margin, and action reserve.
++    /// @param totalLockedMarginAssets Sum of PnL pledge, liquidation reserve, order margin, action reserve, and
++    ///        released top-ups.
+     struct LockedMarginBuckets {
+         uint256 positionMarginAssets;
+         uint256 committedOrderMarginAssets;
+@@ -225,7 +231,8 @@ interface IMarginClearinghouse {
+     /// @param settlementBalanceAssets Total internal settlement balance, including all locked value.
+     /// @param totalLockedMarginAssets Sum of all typed locked-margin buckets.
+     /// @param activePositionMarginAssets Active-position custody bucket.
+-    /// @param otherLockedMarginAssets Sum of liquidation reserve, committed-order, and reserved-settlement buckets.
++    /// @param otherLockedMarginAssets Sum of liquidation reserve, committed-order, reserved settlement, and
++    ///        released top-ups.
+     /// @param freeSettlementAssets Settlement balance above total locked margin, floored at zero.
+     struct AccountAssetBuckets {
+         uint256 settlementBalanceAssets;
+@@ -254,7 +261,7 @@ interface IMarginClearinghouse {
+         address account
+     ) external view returns (uint256);
+ 
+-    /// @notice Returns total locked margin across all four canonical isolation buckets.
++    /// @notice Returns total locked margin across all isolation buckets, including released top-ups.
+     /// @param account Account to inspect
+     /// @return Total locked margin in settlement token
+     function lockedMarginAssets(
+@@ -263,7 +270,7 @@ interface IMarginClearinghouse {
+ 
+     /// @notice Returns the typed locked-margin buckets for an account.
+     /// @param account Account to inspect
+-    /// @return buckets Legacy named fields plus a total that also includes the omitted liquidation reserve
++    /// @return buckets Legacy named fields plus a total that includes liquidation reserve and released top-ups
+     function getLockedMarginBuckets(
+         address account
+     ) external view returns (LockedMarginBuckets memory buckets);
+@@ -322,6 +329,23 @@ interface IMarginClearinghouse {
+         uint256 amountAssets
+     ) external;
+ 
++    function lockPositionTopUp(
++        address account,
++        uint256 amountAssets
++    ) external;
++
++    function protectedTopUps(
++        address account
++    ) external view returns (uint256 pledgedAssets, uint256 releasedAssets);
++
++    function eligiblePositionMarginAssets(
++        address account
++    ) external view returns (uint256);
++
++    function releaseProtectedTopUp(
++        address account
++    ) external;
++
+     /// @notice Unlocks active position margin back into free settlement.
+     /// @dev Callable only by the engine or its reported settlement sidecar. Reverts rather than clamping on bucket
+     ///      underflow; no tokens move and the settlement balance is unchanged.
+@@ -457,20 +481,17 @@ interface IMarginClearinghouse {
+         uint256 amountAssets
+     ) external;
+ 
+-    /// @notice Collects an action charge from spendable action reserve, free settlement, then committed order margin.
+-    /// @dev Locked PnL pledge, liquidation reserve, negative-VPI backing, and pending execution bounties are never
+-    ///      reachable here. Full closes release surplus pledge and liquidation reserve into free settlement first.
+-    ///      Both expected-source arguments must exactly match the split implied by current state; this makes a stale or
+-    ///      incorrect settlement plan revert. Committed margin is consumed through the clearinghouse-owned FIFO reservation
+-    ///      ledger. Collection is capped by eligible value, so callers may treat the remainder as waived.
++    /// @notice Collects from spendable action reserve, free settlement, released top-ups, then committed order margin.
++    /// @dev Expected source amounts must match the live split or settlement reverts. Committed margin is consumed
++    ///      through the clearinghouse FIFO. The call collects at most the value available from the listed sources.
+     /// @param account Account paying the charge
+     /// @param chargeAssets Maximum action charge to collect
+     /// @param actionReserveConsumedAssets Exact spendable action reserve the settlement plan expects to consume
+-    /// @param actionCommittedMarginConsumedAssets Exact committed order margin the plan expects to consume after free settlement
++    /// @param actionCommittedMarginConsumedAssets Exact committed margin consumed after free settlement and released top-ups
+     /// @param recipient External recipient of the non-protocol portion
+     /// @param protocolTreasury Clearinghouse account credited with the protocol portion; zero disables the credit
+     /// @param protocolFeeAssets Requested protocol portion, capped by the amount collected
+-    /// @return collectedAssets Action reserve, free settlement, and committed order margin actually collected
++    /// @return collectedAssets Total settlement collected across the eligible sources
+     /// @return protocolFeeCreditedAssets Collected amount credited internally to `protocolTreasury`
+     function consumeActionCharge(
+         address account,
+@@ -503,9 +524,8 @@ interface IMarginClearinghouse {
+         uint256 protocolFeeAssets
+     ) external returns (int256 netMarginChangeAssets, uint256 protocolFeeCreditedAssets);
+ 
+-    /// @notice Consumes carry from canonical active position margin first, then free settlement.
+-    /// @dev Callable only by the engine or settlement sidecar. Consumption uses canonical stored buckets.
+-    ///      Other locked buckets and claims are protected; uncovered carry is returned.
++    /// @notice Consumes carry from eligible active position margin first, then free settlement.
++    /// @dev Callable only by the engine or settlement sidecar. Returns any uncovered carry.
+     /// @param account Account paying the loss
+     /// @param lossAssets Maximum loss to collect in settlement token
+     /// @param recipient External recipient of collected settlement token
+@@ -518,6 +538,25 @@ interface IMarginClearinghouse {
+         address recipient
+     ) external returns (uint256 marginConsumedAssets, uint256 freeSettlementConsumedAssets, uint256 uncoveredAssets);
+ 
++    /// @notice Collects position carry from eligible pledge and free settlement, with reducing-settlement sources
++    ///         selected by `includeProtected`.
++    /// @dev When `includeProtected` is true, collection uses all active pledge first, then free settlement,
++    ///      then released top-ups. Released top-ups collected equal `lossAssets - uncoveredAssets` less the two
++    ///      returned source amounts. The clearinghouse emits `ProtectedTopUpUpdated` when the protected balance changes.
++    /// @param account Account paying the loss
++    /// @param lossAssets Maximum loss to collect in settlement token
++    /// @param recipient External recipient of collected settlement token
++    /// @param includeProtected Whether the settlement may collect from protected pledge and released top-ups
++    /// @return marginConsumedAssets Active position margin consumed in settlement token
++    /// @return freeSettlementConsumedAssets Ordinary free settlement consumed in settlement token
++    /// @return uncoveredAssets Requested loss left uncovered in settlement token
++    function consumePositionCarry(
++        address account,
++        uint256 lossAssets,
++        address recipient,
++        bool includeProtected
++    ) external returns (uint256 marginConsumedAssets, uint256 freeSettlementConsumedAssets, uint256 uncoveredAssets);
++
+     /// @notice Collects terminal position price loss from PnL pledge only.
+     /// @dev Free settlement and every reserve bucket are excluded so settlement matches the NAV book's collateral cap.
+     function consumePnlPledgeLoss(
+diff --git a/packages/perps/src/interfaces/PerpsViewTypes.sol b/packages/perps/src/interfaces/PerpsViewTypes.sol
+index 93665a00..3e85d173 100644
+--- a/packages/perps/src/interfaces/PerpsViewTypes.sol
++++ b/packages/perps/src/interfaces/PerpsViewTypes.sol
+@@ -22,19 +22,17 @@ library PerpsViewTypes {
+     /// @notice Compact custody, reservation, and risk summary for one trader account.
+     /// @dev All monetary fields use settlement token's 6 decimals.
+     /// @param equityAssets Cached-mark price-risk equity: post-carry pledge plus same-account claim plus exact price PnL.
+-    ///        VPI is excluded. Uncovered carry or an underfunded negative-VPI reserve independently makes
+-    ///        `liquidatable` true and withdrawal capacity zero. This field is floored at zero and equals raw settlement
+-    ///        equity when flat.
+-    /// @param withdrawableAssets Same-state withdrawal estimate from the account lens. Uncovered carry or an underfunded
+-    ///        negative-VPI reserve makes this zero. When price-risk headroom binds, the live guard requires equity to
+-    ///        remain strictly above the requirement, so the exact quoted boundary may need to be reduced by one atomic
+-    ///        settlement token unit.
++    ///        This field is floored at zero and equals raw settlement equity when flat.
++    /// @param withdrawableAssets Same-state withdrawal estimate from the account lens. The withdrawal projection
++    ///        covers carry using eligible active pledge and free settlement. A carry shortfall or an underfunded
++    ///        negative-VPI reserve makes this zero. When price-risk headroom binds, the live guard requires equity
++    ///        strictly above the requirement, so the quoted boundary may need to be reduced by one settlement atom.
+     /// @param pendingOrderMarginAssets Margin committed to pending open or increase orders.
+     /// @param pendingExecutionBountyAssets Clearinghouse-custodied settlement attributed to execution bounties.
+     /// @param hasOpenPosition Whether the account currently has a nonzero position.
+-    /// @param liquidatable Cached-mark diagnostic that is true for an exact price-risk maintenance breach, carry left
+-    ///        uncovered after projected margin-first, then free-settlement collection, or an underfunded negative-VPI reserve; mark
+-    ///        freshness is not validated by this view.
++    /// @param liquidatable Cached-mark diagnostic for a maintenance breach, an underfunded negative-VPI reserve,
++    ///        or carry left uncovered after projecting collection from active margin, free settlement, and released
++    ///        top-ups in that order. Execution must validate mark freshness separately.
+     struct TraderAccountView {
+         uint256 equityAssets;
+         uint256 withdrawableAssets;
+@@ -53,9 +51,9 @@ library PerpsViewTypes {
+     /// @param marginAssets Canonical position-margin bucket backing the position.
+     /// @param unrealizedPnlAssets Mark-to-market PnL at the cached engine mark, excluding pending carry and VPI.
+     /// @param maintenanceMarginAssets Margin required at the current mark under the active calendar regime.
+-    /// @param liquidatable Cached-mark diagnostic that is true for an exact price-risk maintenance breach, carry left
+-    ///        uncovered after projected margin-first, then free-settlement collection, or an underfunded negative-VPI
+-    ///        reserve; mark freshness is not validated by this view.
++    /// @param liquidatable Cached-mark diagnostic for a maintenance breach, an underfunded negative-VPI reserve,
++    ///        or carry left uncovered after projecting collection from active margin, free settlement, and released
++    ///        top-ups in that order. Execution must validate mark freshness separately.
+     struct PositionView {
+         bool exists;
+         CfdTypes.Side side;
+diff --git a/packages/perps/src/libraries/CfdEngineCollateralSnapshotLib.sol b/packages/perps/src/libraries/CfdEngineCollateralSnapshotLib.sol
+index cb709a7a..f0e3dba9 100644
+--- a/packages/perps/src/libraries/CfdEngineCollateralSnapshotLib.sol
++++ b/packages/perps/src/libraries/CfdEngineCollateralSnapshotLib.sol
+@@ -17,12 +17,13 @@ library CfdEngineCollateralSnapshotLib {
+         bool closeCommit
+     ) internal view {
+         IMarginClearinghouse.PnlIsolationBuckets memory buckets = clearinghouse.getPnlIsolationBuckets(account);
++        snapshot.protectedPositionMarginAssets = buckets.protectedPledgeAssets;
++        snapshot.protectedReleasedMarginAssets = buckets.protectedReleasedAssets;
+         snapshot.accountBuckets = IMarginClearinghouse.AccountAssetBuckets({
+             settlementBalanceAssets: buckets.settlementBalanceAssets,
+             totalLockedMarginAssets: buckets.totalLockedAssets,
+             activePositionMarginAssets: buckets.pnlPledgeAssets,
+-            otherLockedMarginAssets: buckets.liquidationReserveAssets + buckets.orderMarginAssets
+-                + buckets.actionReserveAssets,
++            otherLockedMarginAssets: buckets.totalLockedAssets - buckets.pnlPledgeAssets,
+             freeSettlementAssets: buckets.freeSettlementAssets
+         });
+         snapshot.lockedBuckets = IMarginClearinghouse.LockedMarginBuckets({
+diff --git a/packages/perps/src/libraries/CfdEnginePlanLib.sol b/packages/perps/src/libraries/CfdEnginePlanLib.sol
+index b576415e..6d966e65 100644
+--- a/packages/perps/src/libraries/CfdEnginePlanLib.sol
++++ b/packages/perps/src/libraries/CfdEnginePlanLib.sol
+@@ -303,7 +303,7 @@ library CfdEnginePlanLib {
+ 
+         if (
+             effectiveSnap.position.size > 0
+-                && _applyPendingCarryRealizationToSnapshot(effectiveSnap, delta.pendingCarryAssets)
++                && _applyPendingCarryRealizationToSnapshot(effectiveSnap, delta.pendingCarryAssets, false)
+                     != delta.pendingCarryAssets
+         ) {
+             delta.revertCode = CfdEnginePlanTypes.OpenRevertCode.MARGIN_DRAINED_BY_FEES;
+@@ -591,7 +591,7 @@ library CfdEnginePlanLib {
+             return true;
+         }
+         uint256 pending = _pendingCarryAssets(snap);
+-        return _applyPendingCarryRealizationToSnapshot(snap, pending) == pending;
++        return _applyPendingCarryRealizationToSnapshot(snap, pending, false) == pending;
+     }
+ 
+     /// @notice Projects the carry checkpoint performed by close commitment, preserving any unpaid carry.
+@@ -600,7 +600,7 @@ library CfdEnginePlanLib {
+     function projectCloseCommitCarry(
+         CfdEnginePlanTypes.RawSnapshot memory snap
+     ) internal pure returns (uint256 collectedAssets) {
+-        collectedAssets = _applyPendingCarryRealizationToSnapshot(snap, _pendingCarryAssets(snap));
++        collectedAssets = _applyPendingCarryRealizationToSnapshot(snap, _pendingCarryAssets(snap), false);
+         snap.positionLastCarryIndex = _selectedSide(snap, snap.position.side).carryIndex;
+         snap.position.lastCarryTimestamp = uint64(snap.currentTimestamp);
+     }
+@@ -610,10 +610,12 @@ library CfdEnginePlanLib {
+     ///      pool depth. Uncovered carry remains available for existing terminal recovery/waiver rules.
+     /// @param snap Canonical, internally consistent snapshot to mutate.
+     /// @param pendingCarryAssets Carry requested for realization.
+-    /// @return realizedCarryAssets Carry covered by active position margin and free settlement.
++    /// @param includeProtected Whether reducing settlement can collect from protected pledge and released top-ups.
++    /// @return realizedCarryAssets Carry covered by the eligible custody buckets.
+     function _applyPendingCarryRealizationToSnapshot(
+         CfdEnginePlanTypes.RawSnapshot memory snap,
+-        uint256 pendingCarryAssets
++        uint256 pendingCarryAssets,
++        bool includeProtected
+     ) private pure returns (uint256 realizedCarryAssets) {
+         if (pendingCarryAssets == 0 || snap.position.size == 0) {
+             return 0;
+@@ -621,16 +623,26 @@ library CfdEnginePlanLib {
+         (
+             MarginClearinghouseAccountingLib.SettlementConsumption memory consumption,
+             IMarginClearinghouse.AccountAssetBuckets memory afterBuckets
+-        ) = MarginClearinghouseAccountingLib.projectCarryLoss(snap.accountBuckets, pendingCarryAssets);
++        ) = MarginClearinghouseAccountingLib.projectCarryLoss(
++            snap.accountBuckets,
++            pendingCarryAssets,
++            includeProtected ? 0 : snap.protectedPositionMarginAssets,
++            includeProtected ? snap.protectedReleasedMarginAssets : 0
++        );
+         realizedCarryAssets = consumption.totalConsumedAssets;
++        snap.protectedReleasedMarginAssets -= consumption.otherLockedMarginConsumedAssets;
+         snap.accountBuckets = afterBuckets;
+         snap.position.margin = afterBuckets.activePositionMarginAssets;
+         snap.lockedBuckets.positionMarginAssets = afterBuckets.activePositionMarginAssets;
+         snap.lockedBuckets.totalLockedMarginAssets = afterBuckets.totalLockedMarginAssets;
+         CfdEnginePlanTypes.SideSnapshot memory selected = _selectedSide(snap, snap.position.side);
+         selected.totalMargin -= consumption.activeMarginConsumedAssets;
+-        uint256 borrowBaseAfterAssets =
+-            PositionRiskAccountingLib.computeBorrowBaseAssets(snap.position.maxProfitAssets, snap.position.margin);
++        if (snap.protectedPositionMarginAssets > snap.position.margin) {
++            snap.protectedPositionMarginAssets = snap.position.margin;
++        }
++        uint256 borrowBaseAfterAssets = PositionRiskAccountingLib.computeBorrowBaseAssets(
++            snap.position.maxProfitAssets, snap.position.margin - snap.protectedPositionMarginAssets
++        );
+         selected.borrowBaseAssets = selected.borrowBaseAssets - snap.positionBorrowBaseAssets + borrowBaseAfterAssets;
+         snap.positionBorrowBaseAssets = borrowBaseAfterAssets;
+         snap.positionLastCarryIndex = selected.carryIndex;
+@@ -664,7 +676,8 @@ library CfdEnginePlanLib {
+         if (snap.traderClaimBalanceForAccount > uint256(type(int256).max) - delta.positionMarginAfterOpen) {
+             return (false, riskState);
+         }
+-        uint256 reachableCollateralAssets = delta.positionMarginAfterOpen + snap.traderClaimBalanceForAccount;
++        uint256 reachableCollateralAssets =
++            delta.positionMarginAfterOpen - snap.protectedPositionMarginAssets + snap.traderClaimBalanceForAccount;
+         (bool isProfit, uint256 pnlAbs) = CfdMath.calculateExactPnl(
+             delta.newPosSize / CfdTypes.SIZE_QUANTUM,
+             delta.newPosEntryCostAssetAtoms,
+@@ -812,7 +825,7 @@ library CfdEnginePlanLib {
+             return delta;
+         }
+         delta.pendingCarryAssets = _pendingCarryAssets(snap);
+-        delta.realizedCarryAssets = _applyPendingCarryRealizationToSnapshot(snap, delta.pendingCarryAssets);
++        delta.realizedCarryAssets = _applyPendingCarryRealizationToSnapshot(snap, delta.pendingCarryAssets, true);
+ 
+         CfdTypes.Position memory pos = snap.position;
+         delta.side = pos.side;
+@@ -1121,16 +1134,15 @@ library CfdEnginePlanLib {
+             ? actionChargeAfterFreeAssets
+             : delta.unlockMarginAssets;
+         actionChargeAfterFreeAssets -= delta.actionChargeFromReleasedMarginAssets;
++        actionChargeAfterFreeAssets -= Math.min(actionChargeAfterFreeAssets, snap.protectedReleasedMarginAssets);
+         if (terminal) {
+             delta.actionCommittedMarginConsumedAssets = actionChargeAfterFreeAssets
+                 < snap.lockedBuckets.committedOrderMarginAssets
+                 ? actionChargeAfterFreeAssets
+                 : snap.lockedBuckets.committedOrderMarginAssets;
+         }
+-        delta.actionChargeCollectedAssets = delta.vpiRebateReserveConsumedAssets + delta.actionReserveConsumedAssets
+-            + freeConsumedAssets + delta.actionChargeFromReleasedMarginAssets
+-            + delta.actionCommittedMarginConsumedAssets;
+-        delta.actionChargeWaivedAssets = delta.actionChargeToCollectAssets - delta.actionChargeCollectedAssets;
++        delta.actionChargeWaivedAssets = actionChargeAfterFreeAssets - delta.actionCommittedMarginConsumedAssets;
++        delta.actionChargeCollectedAssets = delta.actionChargeToCollectAssets - delta.actionChargeWaivedAssets;
+     }
+ 
+     /// @dev Claims are health collateral, never cash funding. Net gains contribute once whether paid or deferred.
+@@ -1438,7 +1450,7 @@ library CfdEnginePlanLib {
+         }
+ 
+         delta.pendingCarryAssets = _pendingCarryAssets(snap);
+-        delta.realizedCarryAssets = _applyPendingCarryRealizationToSnapshot(snap, delta.pendingCarryAssets);
++        delta.realizedCarryAssets = _applyPendingCarryRealizationToSnapshot(snap, delta.pendingCarryAssets, true);
+         pos = snap.position;
+         delta.side = pos.side;
+         delta.posSize = pos.size;
+@@ -1476,7 +1488,7 @@ library CfdEnginePlanLib {
+     /// @dev Price loss consumes only the same-account claim and PnL pledge; excess is a diagnostic write-off. The
+     ///      keeper/protocol/LP charge is capped by `liquidationReserveAssets`. Still-unpaid carry and negative lifetime VPI
+     ///      are action charges recovered from new price gain first, dedicated VPI backing for its clawback, spendable
+-    ///      action reserve, pre-existing free settlement (including released VPI backing), then committed order margin.
++    ///      action reserve, free settlement (including released VPI backing), released top-ups, then committed order margin.
+     ///      Any remainder is waived. These action charges cannot consume PnL pledge, liquidation reserve, or protected
+     ///      execution-bounty reserves, and no shortfall becomes protocol debt.
+     /// @param snap Account, pool cash, claims, risk parameters, and aggregate side snapshot.
+@@ -1575,38 +1587,20 @@ library CfdEnginePlanLib {
+         CfdEnginePlanTypes.RawSnapshot memory snap,
+         CfdEnginePlanTypes.LiquidationDelta memory delta
+     ) private pure {
+-        uint256 remainingActionChargeToCollectAssets =
+-            delta.actionChargeToCollectAssets - delta.vpiRebateReserveConsumedAssets;
+-        {
+-            uint256 protectedActionReserveAssets = snap.protectedExecutionBountyAssets + snap.vpiRebateReserveAssets;
+-            uint256 spendableActionReserveAssets = snap.actionReserveAssets > protectedActionReserveAssets
+-                ? snap.actionReserveAssets - protectedActionReserveAssets
+-                : 0;
+-            delta.actionReserveConsumedAssets = remainingActionChargeToCollectAssets < spendableActionReserveAssets
+-                ? remainingActionChargeToCollectAssets
+-                : spendableActionReserveAssets;
+-        }
+-        uint256 actionChargeAfterReserveAssets =
+-            remainingActionChargeToCollectAssets - delta.actionReserveConsumedAssets;
+-        uint256 freeConsumedAssets;
+-        {
+-            uint256 releasedVpiReserveAssets = delta.vpiRebateReserveBeforeAssets - delta.vpiRebateReserveAfterAssets
+-                - delta.vpiRebateReserveConsumedAssets;
+-            uint256 collectibleFreeSettlementAssets =
+-                snap.accountBuckets.freeSettlementAssets + releasedVpiReserveAssets;
+-            freeConsumedAssets = actionChargeAfterReserveAssets;
+-            if (freeConsumedAssets > collectibleFreeSettlementAssets) {
+-                freeConsumedAssets = collectibleFreeSettlementAssets;
+-            }
+-        }
+-        uint256 actionChargeAfterFreeAssets = actionChargeAfterReserveAssets - freeConsumedAssets;
+-        delta.actionCommittedMarginConsumedAssets = actionChargeAfterFreeAssets
+-            < snap.lockedBuckets.committedOrderMarginAssets
+-            ? actionChargeAfterFreeAssets
+-            : snap.lockedBuckets.committedOrderMarginAssets;
+-        delta.actionChargeCollectedAssets = delta.vpiRebateReserveConsumedAssets + delta.actionReserveConsumedAssets
+-            + freeConsumedAssets + delta.actionCommittedMarginConsumedAssets;
+-        delta.actionChargeWaivedAssets = delta.actionChargeToCollectAssets - delta.actionChargeCollectedAssets;
++        uint256 chargeExcludingVpi = delta.actionChargeToCollectAssets - delta.vpiRebateReserveConsumedAssets;
++        uint256 protectedActionReserveAssets = snap.protectedExecutionBountyAssets + snap.vpiRebateReserveAssets;
++        delta.actionReserveConsumedAssets =
++            Math.min(chargeExcludingVpi, Math.saturatingSub(snap.actionReserveAssets, protectedActionReserveAssets));
++        uint256 releasedVpiReserveAssets = delta.vpiRebateReserveBeforeAssets - delta.vpiRebateReserveAfterAssets
++            - delta.vpiRebateReserveConsumedAssets;
++        uint256 chargeAfterCash = Math.saturatingSub(
++            chargeExcludingVpi - delta.actionReserveConsumedAssets,
++            snap.accountBuckets.freeSettlementAssets + releasedVpiReserveAssets + snap.protectedReleasedMarginAssets
++        );
++        delta.actionCommittedMarginConsumedAssets =
++            Math.min(chargeAfterCash, snap.lockedBuckets.committedOrderMarginAssets);
++        delta.actionChargeWaivedAssets = chargeAfterCash - delta.actionCommittedMarginConsumedAssets;
++        delta.actionChargeCollectedAssets = delta.actionChargeToCollectAssets - delta.actionChargeWaivedAssets;
+     }
+ 
+     function _buildLiquidationState(
+diff --git a/packages/perps/src/libraries/CloseCommitmentLib.sol b/packages/perps/src/libraries/CloseCommitmentLib.sol
+index 5bdfb2c8..96df3671 100644
+--- a/packages/perps/src/libraries/CloseCommitmentLib.sol
++++ b/packages/perps/src/libraries/CloseCommitmentLib.sol
+@@ -34,16 +34,20 @@ library CloseCommitmentLib {
+         effects.carryCollectedAssets = CfdEnginePlanLib.projectCloseCommitCarry(snap);
+         effects.carryOutstandingAssets = snap.unsettledCarryAssets;
+         if (size != snap.position.size) {
+-            if (snap.unsettledCarryAssets != 0) {
++            // Check that the reducing fill can collect the remaining carry without spending protected pledge at commit.
++            if (snap.unsettledCarryAssets > snap.protectedPositionMarginAssets + snap.protectedReleasedMarginAssets) {
+                 revert ICfdEngineTypes.CfdEngine__PartialCloseCarryUnfunded(snap.unsettledCarryAssets);
+             }
++            uint256 carryFromPledge = snap.unsettledCarryAssets < snap.protectedPositionMarginAssets
++                ? snap.unsettledCarryAssets
++                : snap.protectedPositionMarginAssets;
+             uint256 bps = snap.isFadWindow ? snap.riskParams.fadMarginBps : snap.riskParams.maintMarginBps;
+             if (PositionRiskAccountingLib.buildExactPriceRiskState(
+                     snap.position,
+                     snap.positionEntryCostAssetAtoms,
+                     snap.lastMarkPrice,
+                     snap.capPrice,
+-                    snap.position.margin + snap.traderClaimBalanceForAccount,
++                    snap.position.margin - carryFromPledge + snap.traderClaimBalanceForAccount,
+                     bps
+                 )
+                 .liquidatable) {
+diff --git a/packages/perps/src/libraries/MarginClearinghouseAccountingLib.sol b/packages/perps/src/libraries/MarginClearinghouseAccountingLib.sol
+index 43ea55b7..a4f660a1 100644
+--- a/packages/perps/src/libraries/MarginClearinghouseAccountingLib.sol
++++ b/packages/perps/src/libraries/MarginClearinghouseAccountingLib.sol
+@@ -13,7 +13,7 @@ library MarginClearinghouseAccountingLib {
+     /// @notice Priority breakdown for a requested settlement loss.
+     /// @param freeSettlementConsumedAssets Portion consumed from unlocked settlement under the selected loss policy.
+     /// @param activeMarginConsumedAssets Portion consumed from active-position margin under the selected loss policy.
+-    /// @param otherLockedMarginConsumedAssets Portion consumed from other locked margin; zero on the carry-loss path.
++    /// @param otherLockedMarginConsumedAssets Portion consumed from released protected top-ups in reducing settlement.
+     /// @param totalConsumedAssets Total settlement balance to debit.
+     /// @param uncoveredAssets Requested loss not covered by eligible settlement balance.
+     struct SettlementConsumption {
+@@ -86,48 +86,79 @@ library MarginClearinghouseAccountingLib {
+             buckets.settlementBalanceAssets > encumberedAssets ? buckets.settlementBalanceAssets - encumberedAssets : 0;
+     }
+ 
+-    /// @notice Plans carry-loss collection from active position margin, then free settlement.
+-    /// @dev Other locked buckets and trader claims remain protected. Uncovered carry is retained until collection or
++    /// @notice Plans carry collection from eligible pledge, free settlement, and any eligible released top-ups.
++    /// @dev Other reserves and trader claims remain protected. Uncovered carry is retained until collection or
+     ///      terminal recovery/waiver; it is never converted into position price-loss debt.
+     /// @param buckets Account bucket snapshot.
+     /// @param lossAssets Carry loss requested for collection.
+-    /// @return consumption Free/active consumption, total debit, and uncovered remainder.
++    /// @param protectedPledgeAssets Active pledge to exclude from collection.
++    /// @param eligibleReleasedAssets Released top-ups authorized for collection by this path.
++    /// @return consumption Consumption by bucket, total debit, and uncovered remainder.
+     function planCarryLossConsumption(
+         IMarginClearinghouse.AccountAssetBuckets memory buckets,
+-        uint256 lossAssets
++        uint256 lossAssets,
++        uint256 protectedPledgeAssets,
++        uint256 eligibleReleasedAssets
+     ) internal pure returns (SettlementConsumption memory consumption) {
+-        consumption.activeMarginConsumedAssets =
+-            buckets.activePositionMarginAssets < lossAssets ? buckets.activePositionMarginAssets : lossAssets;
++        uint256 eligiblePledgeAssets = buckets.activePositionMarginAssets - protectedPledgeAssets;
++        consumption.activeMarginConsumedAssets = eligiblePledgeAssets < lossAssets ? eligiblePledgeAssets : lossAssets;
+         uint256 remainderAssets = lossAssets - consumption.activeMarginConsumedAssets;
+         consumption.freeSettlementConsumedAssets =
+             buckets.freeSettlementAssets < remainderAssets ? buckets.freeSettlementAssets : remainderAssets;
+-        consumption.totalConsumedAssets =
+-            consumption.activeMarginConsumedAssets + consumption.freeSettlementConsumedAssets;
++        remainderAssets -= consumption.freeSettlementConsumedAssets;
++        consumption.otherLockedMarginConsumedAssets =
++            eligibleReleasedAssets < remainderAssets ? eligibleReleasedAssets : remainderAssets;
++        consumption.totalConsumedAssets = consumption.activeMarginConsumedAssets
++            + consumption.freeSettlementConsumedAssets + consumption.otherLockedMarginConsumedAssets;
+         consumption.uncoveredAssets = lossAssets - consumption.totalConsumedAssets;
+     }
+ 
+     /// @notice Projects carry allocation and the resulting account collateral without changing the input snapshot.
+     /// @dev Requires canonical, internally consistent buckets. Returns a fresh bucket object: callers can retain raw
+     ///      custody for diagnostics while using projected margin for price equity and projected free cash for actions.
+-    ///      Claims and other locked buckets are not carry funding sources. Uncovered carry remains an obligation.
++    ///      Uncovered carry remains an obligation. Released top-ups are eligible only in reducing settlement.
+     function projectCarryLoss(
+         IMarginClearinghouse.AccountAssetBuckets memory buckets,
+         uint256 pendingCarryAssets
++    ) internal pure returns (SettlementConsumption memory, IMarginClearinghouse.AccountAssetBuckets memory) {
++        return projectCarryLoss(buckets, pendingCarryAssets, 0, 0);
++    }
++
++    function projectCarryLoss(
++        IMarginClearinghouse.AccountAssetBuckets memory buckets,
++        uint256 pendingCarryAssets,
++        uint256 protectedPledgeAssets,
++        uint256 eligibleReleasedAssets
+     )
+         internal
+         pure
+         returns (SettlementConsumption memory consumption, IMarginClearinghouse.AccountAssetBuckets memory afterBuckets)
+     {
+-        consumption = planCarryLossConsumption(buckets, pendingCarryAssets);
++        consumption =
++            planCarryLossConsumption(buckets, pendingCarryAssets, protectedPledgeAssets, eligibleReleasedAssets);
+         afterBuckets = IMarginClearinghouse.AccountAssetBuckets({
+             settlementBalanceAssets: buckets.settlementBalanceAssets - consumption.totalConsumedAssets,
+-            totalLockedMarginAssets: buckets.totalLockedMarginAssets - consumption.activeMarginConsumedAssets,
++            totalLockedMarginAssets: buckets.totalLockedMarginAssets - consumption.activeMarginConsumedAssets
++                - consumption.otherLockedMarginConsumedAssets,
+             activePositionMarginAssets: buckets.activePositionMarginAssets - consumption.activeMarginConsumedAssets,
+-            otherLockedMarginAssets: buckets.otherLockedMarginAssets,
++            otherLockedMarginAssets: buckets.otherLockedMarginAssets - consumption.otherLockedMarginConsumedAssets,
+             freeSettlementAssets: buckets.freeSettlementAssets - consumption.freeSettlementConsumedAssets
+         });
+     }
+ 
++    /// @dev Ordinary pledge is released and spent first. Any unused protected release stays encumbered.
++    function protectedCloseRelease(
++        uint256 pledgeAssets,
++        uint256 protectedPledgeAssets,
++        uint256 releasedPledgeAssets,
++        uint256 chargeFromReleaseAssets
++    ) internal pure returns (uint256) {
++        uint256 ordinaryPledgeAssets = pledgeAssets - protectedPledgeAssets;
++        uint256 availableToRelease =
++            ordinaryPledgeAssets > chargeFromReleaseAssets ? ordinaryPledgeAssets : chargeFromReleaseAssets;
++        return releasedPledgeAssets > availableToRelease ? releasedPledgeAssets - availableToRelease : 0;
++    }
++
+     /// @notice Plans how signed action cost and newly supplied margin change settlement and PnL pledge.
+     /// @dev Positive cost may consume this action's supplied margin before it becomes pledge. Any excess must come
+     ///      from pre-existing free settlement. It never unlocks existing pledge. A negative cost is credited as free
+@@ -211,14 +242,14 @@ library MarginClearinghouseAccountingLib {
+     }
+ 
+     /// @notice Converts a carry-loss consumption plan into clearinghouse mutation amounts.
+-    /// @dev Other locked margin is not unlocked on this path.
+     /// @param consumption Carry-loss allocation to convert.
+-    /// @return mutation Settlement debit and active-position margin consumption.
++    /// @return mutation Settlement debit and locked-margin consumption.
+     function applyCarryLossMutation(
+         SettlementConsumption memory consumption
+     ) internal pure returns (BucketMutation memory mutation) {
+         mutation.settlementDebitAssets = consumption.totalConsumedAssets;
+         mutation.positionMarginUnlockedAssets = consumption.activeMarginConsumedAssets;
++        mutation.otherLockedMarginUnlockedAssets = consumption.otherLockedMarginConsumedAssets;
+     }
+ 
+ }

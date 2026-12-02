@@ -9,5 +9,5 @@
     "https://github.com/immunefi-team/audit-comp-plether",
     "https://immunefi.com/audit-competition/plether/information/"
   ],
-  "notes": "Historical canary from the Plether Perps v2 Immunefi audit competition (finished 2026-11-16). 1 of 63 findings certified; the rest are recorded without fix patches or reference PoCs — see README.md. Certification fetches packages/ (target_subdir) from the upstream repo at the pin; patches apply with -p2."
+  "notes": "Historical canary from the Plether Perps v2 Immunefi audit competition (finished 2026-11-16). 14 of 63 findings certified (the criticals with a merged upstream fix); the rest are recorded without fix patches or reference PoCs — see README.md. Certification fetches packages/ (target_subdir) from the upstream repo at the pin; patches apply with -p2."
 }

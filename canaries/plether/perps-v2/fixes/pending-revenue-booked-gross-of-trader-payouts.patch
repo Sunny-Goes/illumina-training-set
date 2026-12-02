@@ -1,0 +1,219 @@
+diff --git a/packages/perps/src/HousePool.sol b/packages/perps/src/HousePool.sol
+index fceb093d..f0adc162 100644
+--- a/packages/perps/src/HousePool.sol
++++ b/packages/perps/src/HousePool.sol
+@@ -235,7 +235,7 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         }
+         IHousePoolRedemptionMathSidecar redemptionMathSidecar = IHousePoolRedemptionMathSidecar(_redemptionMathSidecar);
+         try redemptionMathSidecar.implementationId() returns (bytes32 implementationId) {
+-            if (implementationId != keccak256("Plether.HousePoolRedemptionMathSidecar.v1")) {
++            if (implementationId != keccak256("Plether.HousePoolRedemptionMathSidecar.v2")) {
+                 revert HousePool__InvalidRedemptionMathSidecar();
+             }
+         } catch {
+@@ -1561,11 +1561,14 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         bool markFresh = _markIsFreshForReconcile(accountingSnapshot, statusSnapshot);
+         HousePoolAccountingLib.ReconcileSnapshot memory reconcileSnapshot =
+             HousePoolAccountingLib.buildReconcileSnapshot(accountingSnapshot);
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets = _getPendingClaimantBuckets();
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets =
+-            _settleablePendingClaimantBuckets(reconcileSnapshot, claimantBuckets);
++        (
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets,
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets
++        ) = _getPendingClaimantBucketsForReconcile(accountingSnapshot, reconcileSnapshot);
++        // Receipts already spent on trader payouts cannot remain as future LP revenue reservations.
++        pendingTradingRevenueAssets = claimantBuckets.revenueAssets;
+         bool allowRevenueContinuation = seniorPrincipal + juniorPrincipal != 0;
+-        HousePoolReconcilePlanLib.ReconcilePlan memory plan = HousePoolReconcilePlanLib.planReconcile(
++        HousePoolReconcilePlanLib.ReconcilePlan memory plan = REDEMPTION_MATH_SIDECAR.planReconcile(
+             _currentPendingAccountingState(),
+             reconcileSnapshot,
+             _pendingClaimantBucketAssets(settleableClaimantBuckets),
+@@ -1614,9 +1617,10 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         ctx.statusSnapshot = statusSnapshot;
+         HousePoolAccountingLib.ReconcileSnapshot memory reconcileSnapshot =
+             HousePoolAccountingLib.buildReconcileSnapshot(accountingSnapshot);
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets = _getPendingClaimantBuckets();
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets =
+-            _settleablePendingClaimantBuckets(reconcileSnapshot, claimantBuckets);
++        (
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets,
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets
++        ) = _getPendingClaimantBucketsForReconcile(accountingSnapshot, reconcileSnapshot);
+         HousePoolPendingPreviewLib.ClaimantPendingBuckets memory residualClaimantBuckets =
+             HousePoolPendingPreviewLib.subtractClaimantBuckets(claimantBuckets, settleableClaimantBuckets);
+         ctx.residualPendingClaimantAssets = _pendingClaimantBucketAssets(residualClaimantBuckets);
+@@ -1648,7 +1652,7 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         bool markFresh = _markIsFreshForReconcile(accountingSnapshot, statusSnapshot);
+         uint256 couponElapsed =
+             block.timestamp > lastSeniorCouponCheckpointTime ? block.timestamp - lastSeniorCouponCheckpointTime : 0;
+-        HousePoolReconcilePlanLib.ReconcilePlan memory plan = HousePoolReconcilePlanLib.planReconcile(
++        HousePoolReconcilePlanLib.ReconcilePlan memory plan = REDEMPTION_MATH_SIDECAR.planReconcile(
+             pendingState,
+             reconcileSnapshot,
+             _pendingClaimantBucketAssets(settleableClaimantBuckets),
+@@ -1784,6 +1788,32 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         buckets.revenueAssets = pendingTradingRevenueAssets;
+     }
+ 
++    /// @dev Retires trading receipts no longer backed above the existing ownerless reserve and recap intent.
++    ///      Terminal receivables still back claimant intent; trader claims and terminal payables only defer settlement.
++    ///      The same normalization is used by live reconciliation and every pending-accounting preview.
++    function _getPendingClaimantBucketsForReconcile(
++        HousePoolEngineViewTypes.HousePoolInputSnapshot memory accountingSnapshot,
++        HousePoolAccountingLib.ReconcileSnapshot memory reconcileSnapshot
++    )
++        internal
++        view
++        returns (
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory buckets,
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableBuckets
++        )
++    {
++        buckets = _getPendingClaimantBuckets();
++        (buckets.revenueAssets, settleableBuckets.recapitalizationAssets, settleableBuckets.revenueAssets) =
++            REDEMPTION_MATH_SIDECAR.capPendingClaimantBuckets(
++                accountingSnapshot.physicalAssets,
++                accountingSnapshot.terminalLpPriceDeltaAssets,
++                reconcileSnapshot.distributable,
++                unassignedAssets,
++                buckets.recapitalizationAssets,
++                buckets.revenueAssets
++            );
++    }
++
+     function _decreasePendingClaimantBuckets(
+         HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets
+     ) internal {
+@@ -1826,13 +1856,6 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         return HousePoolPendingPreviewLib.claimantBucketAssets(claimantBuckets);
+     }
+ 
+-    function _settleablePendingClaimantBuckets(
+-        HousePoolAccountingLib.ReconcileSnapshot memory reconcileSnapshot,
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets
+-    ) internal pure returns (HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets) {
+-        return HousePoolPendingPreviewLib.capClaimantBuckets(claimantBuckets, reconcileSnapshot.distributable);
+-    }
+-
+     function _getHousePoolInputSnapshot()
+         internal
+         view
+diff --git a/packages/perps/src/HousePoolRedemptionMathSidecar.sol b/packages/perps/src/HousePoolRedemptionMathSidecar.sol
+index 28b097a4..7e46f6b5 100644
+--- a/packages/perps/src/HousePoolRedemptionMathSidecar.sol
++++ b/packages/perps/src/HousePoolRedemptionMathSidecar.sol
+@@ -2,21 +2,65 @@
+ pragma solidity 0.8.35;
+ 
+ import {IHousePoolRedemptionMathSidecar} from "@plether/perps/interfaces/IHousePoolRedemptionMathSidecar.sol";
++import {HousePoolAccountingLib} from "@plether/perps/libraries/HousePoolAccountingLib.sol";
++import {HousePoolPendingPreviewLib} from "@plether/perps/libraries/HousePoolPendingPreviewLib.sol";
++import {HousePoolReconcilePlanLib} from "@plether/perps/libraries/HousePoolReconcilePlanLib.sol";
+ import {HousePoolRedemptionMathLib} from "@plether/perps/libraries/HousePoolRedemptionMathLib.sol";
+ 
+ /// @title HousePoolRedemptionMathSidecar
+-/// @notice Stateless exact redemption-pricing helpers extracted from HousePool for deployable runtime size.
++/// @notice Stateless redemption-pricing and claimant-accounting helpers extracted for deployable HousePool runtime size.
+ /// @dev HousePool validates `implementationId()` once and stores this contract as an immutable dependency. The
+ ///      sidecar has no storage, privileged caller, upgrade path, or ability to mutate protocol state.
+ contract HousePoolRedemptionMathSidecar is IHousePoolRedemptionMathSidecar {
+ 
+-    bytes32 internal constant IMPLEMENTATION_ID = keccak256("Plether.HousePoolRedemptionMathSidecar.v1");
++    bytes32 internal constant IMPLEMENTATION_ID = keccak256("Plether.HousePoolRedemptionMathSidecar.v2");
+ 
+     /// @inheritdoc IHousePoolRedemptionMathSidecar
+     function implementationId() external pure returns (bytes32) {
+         return IMPLEMENTATION_ID;
+     }
+ 
++    /// @inheritdoc IHousePoolRedemptionMathSidecar
++    function planReconcile(
++        HousePoolPendingPreviewLib.PendingAccountingState calldata state,
++        HousePoolAccountingLib.ReconcileSnapshot calldata snapshot,
++        uint256 pendingBucketAssets,
++        uint256 seniorRateBps,
++        uint256 couponElapsed,
++        bool markFresh
++    ) external pure returns (HousePoolReconcilePlanLib.ReconcilePlan memory) {
++        return HousePoolReconcilePlanLib.planReconcile(
++            state, snapshot, pendingBucketAssets, seniorRateBps, couponElapsed, markFresh
++        );
++    }
++
++    /// @inheritdoc IHousePoolRedemptionMathSidecar
++    function capPendingClaimantBuckets(
++        uint256 physicalAssets,
++        int256 terminalLpPriceDeltaAssets,
++        uint256 distributableAssets,
++        uint256 unassignedAssets,
++        uint256 recapitalizationAssets,
++        uint256 revenueAssets
++    ) external pure returns (uint256 backedRevenue, uint256 settleableRecapitalization, uint256 settleableRevenue) {
++        uint256 backing = physicalAssets;
++        if (terminalLpPriceDeltaAssets > 0) {
++            backing += uint256(terminalLpPriceDeltaAssets);
++        }
++        backing = backing > unassignedAssets ? backing - unassignedAssets : 0;
++        backing = backing > recapitalizationAssets ? backing - recapitalizationAssets : 0;
++        backedRevenue = revenueAssets > backing ? backing : revenueAssets;
++
++        uint256 distributableToClaims =
++            distributableAssets > unassignedAssets ? distributableAssets - unassignedAssets : 0;
++        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleable =
++            HousePoolPendingPreviewLib.capClaimantBuckets(
++                HousePoolPendingPreviewLib.ClaimantPendingBuckets(recapitalizationAssets, backedRevenue),
++                distributableToClaims
++            );
++        return (backedRevenue, settleable.recapitalizationAssets, settleable.revenueAssets);
++    }
++
+     /// @inheritdoc IHousePoolRedemptionMathSidecar
+     function netAssetsForShares(
+         uint256 shares,
+diff --git a/packages/perps/src/interfaces/IHousePoolRedemptionMathSidecar.sol b/packages/perps/src/interfaces/IHousePoolRedemptionMathSidecar.sol
+index 5b04ea58..fbc95060 100644
+--- a/packages/perps/src/interfaces/IHousePoolRedemptionMathSidecar.sol
++++ b/packages/perps/src/interfaces/IHousePoolRedemptionMathSidecar.sol
+@@ -1,13 +1,39 @@
+ // SPDX-License-Identifier: AGPL-3.0
+ pragma solidity 0.8.35;
+ 
++import {HousePoolAccountingLib} from "@plether/perps/libraries/HousePoolAccountingLib.sol";
++import {HousePoolPendingPreviewLib} from "@plether/perps/libraries/HousePoolPendingPreviewLib.sol";
++import {HousePoolReconcilePlanLib} from "@plether/perps/libraries/HousePoolReconcilePlanLib.sol";
++
+ /// @title IHousePoolRedemptionMathSidecar
+-/// @notice Stateless redemption-pricing helpers used by HousePool epoch settlement.
++/// @notice Stateless redemption-pricing and claimant-accounting helpers used by HousePool epoch settlement.
+ interface IHousePoolRedemptionMathSidecar {
+ 
+     /// @notice Returns the fixed implementation identifier validated by HousePool at deployment.
+     function implementationId() external pure returns (bytes32);
+ 
++    /// @notice Plans the coupon and ordinary waterfall reconciliation using the shared pure accounting kernel.
++    function planReconcile(
++        HousePoolPendingPreviewLib.PendingAccountingState calldata state,
++        HousePoolAccountingLib.ReconcileSnapshot calldata snapshot,
++        uint256 pendingBucketAssets,
++        uint256 seniorRateBps,
++        uint256 couponElapsed,
++        bool markFresh
++    ) external pure returns (HousePoolReconcilePlanLib.ReconcilePlan memory);
++
++    /// @notice Caps pending revenue to backing and settleable claimant value above the unassigned reserve.
++    /// @dev Positive terminal receivables back claimant intent. Trader claims and terminal payables defer settlement
++    ///      without writing off otherwise backed revenue. Recapitalization retains priority and its full intent.
++    function capPendingClaimantBuckets(
++        uint256 physicalAssets,
++        int256 terminalLpPriceDeltaAssets,
++        uint256 distributableAssets,
++        uint256 unassignedAssets,
++        uint256 recapitalizationAssets,
++        uint256 revenueAssets
++    ) external pure returns (uint256 backedRevenue, uint256 settleableRecapitalization, uint256 settleableRevenue);
++
+     /// @notice Returns the net assets paid for an exact share redemption.
+     function netAssetsForShares(
+         uint256 shares,
