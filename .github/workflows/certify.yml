@@ -25,3 +25,5 @@ jobs:
       - run: pip install /tmp/illumina-lab
       - run: ci/certify.sh canaries/honk/precompile-success-unchecked
       - run: ci/certify.sh canaries/vechain-stargate/hayabusa
+      # target_subdir is packages/, so patch paths strip two components
+      - run: STRIP=2 ci/certify.sh canaries/plether/perps-v2

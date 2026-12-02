@@ -110,5 +110,9 @@ canary.json, else `barretenberg/sol`); `STRIP`/`TARGET_DIR` tune patch applicati
 - `canaries/vechain-stargate/hayabusa` — the first **historical** canary: VeChain Stargate from
   the finished Immunefi audit competition (2025-11), 2 certified bugs (high severity, ~49 deduped
   reports), full curation record in its README. Historical-track reference implementation.
-- Next: `hayabusa-r2` (the release-introduced bug F-2026-14785 lives there), then plether once its
-  competition fixes are public — plether is also prism-era in size.
+- `canaries/plether/perps-v2` — historical canary from the Plether Perps v2 Immunefi audit
+  competition (finished 2026-11-16, results public): 63 deduplicated findings and 45 insights
+  recorded, each mapped to its upstream fix commits; **14 certified bugs** so far (the criticals with a merged upstream fix). Plether
+  is prism-era in size (~21,400 nSLOC). Remaining work is in its README.
+- Next: `hayabusa-r2` (the release-introduced bug F-2026-14785 lives there); for plether, the fixed highs, and
+  minimising the large multi-file patches.

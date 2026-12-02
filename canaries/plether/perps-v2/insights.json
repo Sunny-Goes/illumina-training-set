@@ -1,0 +1,395 @@
+[
+  {
+    "id": "insight-97618",
+    "files": ["TrancheVault.sol", "HousePool.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97618, primary report #97618 (@L4rp) — https://reports.immunefi.com/plether/97618-sc-insight-matured-lp-deposit-requests-have-no-cancellation-path-while-activation-is-deferred-extend-the-senior-hold-escape-to-all-deferral-causes-and-both-tranches",
+    "notes": "cancelPendingDeposit offers no exit for matured LP deposits while entry activation is deferred."
+  },
+  {
+    "id": "insight-97619",
+    "files": ["TrancheVault.sol", "HousePool.sol", "MarginClearinghouse.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97619, primary report #97619 (@Web3Vinay) — https://reports.immunefi.com/plether/97619-sc-insight-housepool-and-marginclearinghouse-can-recover-mistakenly-sent-tokens-but-tranchevault-has-no-rescue-path-so-usdg-or-erc-20s-sent-to-it-are-stuck-forever",
+    "notes": "TrancheVault has no recovery path for USDG or other ERC-20 tokens transferred to it directly."
+  },
+  {
+    "id": "insight-97644",
+    "files": ["CfdEngine.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97644, primary report #97644 (@W3B_SR_0xki) — https://reports.immunefi.com/plether/97644-sc-insight-setterminalnavbook-does-not-validate-the-book-s-size-quantum-contrary-to-its-natspec-and-security-md",
+    "notes": "setTerminalNavBook wiring does not check the size quantum its documentation promises.",
+    "sites": [
+      {"file": "CfdEngine.sol", "lines": [[402, 425]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-97668",
+    "files": ["TrancheVault.sol", "HousePool.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97668, primary report #97668 (@janneh2000) — https://reports.immunefi.com/plether/97668-sc-insight-tranchevault-totalassets-converttoassets-flip-between-two-navs-on-the-60-s-mark-freshness-clock-dropping-collected-revenue-and-hiding-lp-losses",
+    "notes": "TrancheVault ERC-4626 share price flips between two NAVs on the 60-second mark-staleness clock."
+  },
+  {
+    "id": "insight-97669",
+    "files": ["HousePool.sol", "libraries/CfdEnginePlanLib.sol", "CfdEnginePlanTypes.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97669, primary report #97669 (@Valisthea) — https://reports.immunefi.com/plether/97669-sc-insight-harmonise-the-free-cash-floor-across-the-four-housepool-payout-callers-the-open-path-rebate-is-the-only-one-that-does-not-apply-it",
+    "notes": "Open-path pool rebate is not capped at free cash after reserves, unlike the fee top- up."
+  },
+  {
+    "id": "insight-97689",
+    "files": ["libraries/CfdEnginePlanLib.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97689, primary report #97689 (@crypt0n1337) — https://reports.immunefi.com/plether/97689-sc-insight-frozenclosespreadsettled-reports-the-whole-frozen-spread-as-waived-even-when-lps-retained-part-of-it-through-the-vpi-rebate-netting",
+    "notes": "FrozenCloseSpreadSettled reports frozen spread offset by a negative VPI delta as waived although LPs retain it."
+  },
+  {
+    "id": "insight-97723",
+    "files": ["OrderRouterExecutionSidecar.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97723, primary report #97723 (@magtentic) — https://reports.immunefi.com/plether/97723-sc-insight-caching-loop-boundaries-and-host-state-eliminates-redundant-staticcalls-in-batch-execution-loop-saving-56-gas",
+    "notes": "Order batch loop repeats external nextExecuteId and maxPruneOrdersPerCall reads within each iteration.",
+    "sites": [
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[246, 270]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-97743",
+    "files": ["TrancheVault.sol", "HousePool.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97743, primary report #97743 (@zaaf) — https://reports.immunefi.com/plether/97743-sc-insight-tranchevault-repeated-wipe-recovery-overflows-bootstrap-share-supply",
+    "notes": "Repeated Junior wipe and recovery cycles grow TrancheVault share supply geometrically until the arithmetic overflows."
+  },
+  {
+    "id": "insight-97793",
+    "files": ["PletherOracle.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97793, primary report #97793 (@W3B_SR_0xki) — https://reports.immunefi.com/plether/97793-sc-insight-pletheroracle-invertpythprice-rounds-half-up-at-1e-26-and-then-floors-to-1e-8-so-inverted-basket-components-are-always-truncated",
+    "notes": "_invertPythPrice truncates inverted basket components, systematically understating the basket price."
+  },
+  {
+    "id": "insight-97794",
+    "files": ["PletherOracle.sol", "interfaces/IPletherOracle.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97794, primary report #97794 (@W3B_SR_0xki) — https://reports.immunefi.com/plether/97794-sc-insight-ipletheroracle-natspec-contradicts-the-implementation-snapshot-publishtime-is-the-newest-component-time-since-the-med-23-fix-and-empty-payloads-are-valid-replays",
+    "notes": "IPletherOracle NatSpec misstates snapshot publishTime as the earliest component time and forbids the supported empty-payload replay."
+  },
+  {
+    "id": "insight-97796",
+    "files": ["router/OrderLiquidationBatchLogic.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97796, primary report #97796 (@W3B_SR_0xki) — https://reports.immunefi.com/plether/97796-sc-insight-orderrouter-natspec-says-the-oracle-refunds-excess-eth-but-the-router-refunds-it-into-a-ledger-that-emits-no-credit-event",
+    "notes": "OrderRouter NatSpec assigns ETH refunds to the oracle while the router keeps an eventless deferred-refund ledger.",
+    "sites": [
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[846, 858]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-97800",
+    "files": ["libraries/CfdEnginePlanLib.sol", "CfdEngineSettlementSidecar.sol", "interfaces/ICfdEngineSettlementSidecar.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97800, primary report #97800 (@FestiveSRT) — https://reports.immunefi.com/plether/97800-sc-insight-correct-the-liquidation-documentation-excess-price-loss-is-written-off-not-booked-as-protocol-bad-debt",
+    "notes": "Public liquidation docs describe written-off price loss as protocol bad debt that the engine never records."
+  },
+  {
+    "id": "insight-97871",
+    "files": ["CfdEngine.sol", "libraries/CfdEnginePlanLib.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97871, primary report #97871 (@Web3Vinay) — https://reports.immunefi.com/plether/97871-sc-insight-liquidation-plan-decides-claim-using-stale-keeper-carry-but-live-execution-realizes-the-keeper-s-carry-first-and-pays-cash-so-planliquidation-and-the-executed-liquidation-disagree",
+    "notes": "Liquidation plan and execution can disagree on cash versus claim because keeper carry is not modeled."
+  },
+  {
+    "id": "insight-97901",
+    "files": ["HousePool.sol", "TrancheVault.sol", "EmergencyPauseCoordinator.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-97901, primary report #97901 (@W3B_SR_0xki) — https://reports.immunefi.com/plether/97901-sc-insight-guardian-settlement-hold-natspec-says-lp-request-admission-is-unaffected-but-the-hold-closes-senior-admission-and-unlocks-committed-senior-deposits",
+    "notes": "Guardian settlement-hold NatSpec says LP request admission is unaffected, but the hold closes Senior deposits and unlocks committed ones."
+  },
+  {
+    "id": "insight-98187",
+    "files": ["TrancheVault.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98187, primary report #98187 (@redbaron) — https://reports.immunefi.com/plether/98187-sc-insight-a-rejected-deposit-epoch-or-a-refund-only-redeem-epoch-stays-at-the-head-of-the-controller-s-queue-so-the-standard-erc-4626-7540-claim-surface-reports-0-and-reverts-while-a-later-epoc",
+    "notes": "Rejected or refund-only epochs stay pinned at the TrancheVault controller head and hide later claims from the standard surface.",
+    "sites": [
+      {"file": "TrancheVault.sol", "lines": [[1285, 1311]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-98248",
+    "files": ["TrancheVault.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98248, primary report #98248 (@Tradi3) — https://reports.immunefi.com/plether/98248-sc-insight-whitepaper-promises-pre-maturity-cancellation-of-firm-senior-deposits",
+    "notes": "Whitepaper promises a pre-maturity cancellation that healthy Senior TrancheVault deposits never allow."
+  },
+  {
+    "id": "insight-98249",
+    "files": ["PletherOracle.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98249, primary report #98249 (@Tradi3) — https://reports.immunefi.com/plether/98249-sc-insight-security-md-says-frozen-closes-retain-confidence-validation-but-the-oracle-replays-a-cached-mark",
+    "notes": "SECURITY.md claims confidence-width validation for oracle-frozen closes that the frozen basket path does not perform."
+  },
+  {
+    "id": "insight-98253",
+    "files": ["router/OrderLiquidationBatchLogic.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98253, primary report #98253 (@blackgrease) — https://reports.immunefi.com/plether/98253-sc-insight-flawed-validation-on-order-admissions-for-opposing-sides-when-failure-is-predictable",
+    "notes": "Expired full close is still projected as clearing the position, so an opposing open is admitted and forfeits its bounty."
+  },
+  {
+    "id": "insight-98370",
+    "files": ["HousePool.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98370, primary report #98370 (@janneh2000) — https://reports.immunefi.com/plether/98370-sc-insight-docs-and-natspec-disagree-with-the-code-on-settlement-hold-request-gating-the-router-eth-refund-ledger-and-senior-deposit-cancellation",
+    "notes": "Settlement-hold and keeper refund NatSpec contradict Senior deposit gating and the router-side refund ledger.",
+    "sites": [
+      {"file": "HousePool.sol", "lines": [[480, 480]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-98441",
+    "files": ["HousePool.sol", "interfaces/IHousePool.sol", "TrancheVault.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98441, primary report #98441 (@FestiveSRT) — https://reports.immunefi.com/plether/98441-sc-insight-remove-the-unreachable-housepool-reconciliation-entrypoint-to-recover-100-runtime-bytes",
+    "notes": "Unused onlyVault reconcile() wrapper occupies scarce EIP-170 headroom in HousePool."
+  },
+  {
+    "id": "insight-98532",
+    "files": ["CfdEngine.sol", "interfaces/ICfdEngine.sol", "router/OrderRouterBase.sol", "CfdEngineSettlementSidecar.sol", "CfdEnginePlanner.sol", "libraries/CfdEnginePlanLib.sol", "libraries/CloseCommitmentLib.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98532, primary report #98532 (@FestiveSRT) — https://reports.immunefi.com/plether/98532-sc-insight-clarify-that-uncovered-carry-blocks-partial-close-commitment-instead-of-remaining-unsettled",
+    "notes": "reserveCloseOrderExecutionBounty NatSpec omits that partial closes revert on uncovered carry."
+  },
+  {
+    "id": "insight-98536",
+    "files": ["libraries/CfdEnginePlanLib.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98536, primary report #98536 (@blackgrease) — https://reports.immunefi.com/plether/98536-sc-insight-opens-whose-execution-window-crosses-the-fad-start-can-be-liquidated-as-soon-as-fad-begins-with-no-price-move",
+    "notes": "Open orders whose execution window crosses the weekly FAD start can be filled pre-FAD and liquidated at FAD open."
+  },
+  {
+    "id": "insight-98538",
+    "files": ["CfdEngineSettlementSidecar.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98538, primary report #98538 (@FestiveSRT) — https://reports.immunefi.com/plether/98538-sc-insight-withdrawal-guard-interfaces-omit-four-blockers-and-misstate-flat-account-and-margin-behavior",
+    "notes": "Withdrawal-guard interface NatSpec omits rejection conditions and misstates the margin threshold.",
+    "sites": [
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[255, 305]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-98539",
+    "files": ["TrancheVault.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98539, primary report #98539 (@FestiveSRT) — https://reports.immunefi.com/plether/98539-sc-insight-reuse-the-deposit-preflight-s-terminal-wipe-result-to-save-49-256-gas-on-a-senior-request",
+    "notes": "TrancheVault deposit requests evaluate the costly terminal-wipe check twice."
+  },
+  {
+    "id": "insight-98540",
+    "files": ["HousePool.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98540, primary report #98540 (@FestiveSRT) — https://reports.immunefi.com/plether/98540-sc-insight-remove-the-always-no-op-senior-coupon-checkpoint-helper-to-recover-127-housepool-runtime-bytes",
+    "notes": "Unreachable senior-coupon checkpoint in initializeSeedPosition wastes 127 bytes of HousePool runtime code."
+  },
+  {
+    "id": "insight-98809",
+    "files": ["HousePool.sol", "interfaces/IHousePoolEmergencyAdmin.sol", "interfaces/IPerpsLPViews.sol", "EmergencyPauseCoordinator.sol", "interfaces/PerpsViewTypes.sol", "interfaces/IHousePool.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98809, primary report #98809 (@FestiveSRT) — https://reports.immunefi.com/plether/98809-sc-insight-settlement-hold-natspec-gives-conflicting-request-admission-rules-across-tranche-and-request-type",
+    "notes": "Six NatSpec comments give conflicting accounts of which LP requests the epoch settlement hold blocks."
+  },
+  {
+    "id": "insight-98816",
+    "files": ["interfaces/IProtocolViews.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98816, primary report #98816 (@FestiveSRT) — https://reports.immunefi.com/plether/98816-sc-insight-document-paused-in-iprotocolviews-instead-of-describing-every-remaining-phase-as-active",
+    "notes": "IProtocolViews.getProtocolStatus NatSpec omits the Paused phase the status view can return.",
+    "sites": [
+      {"file": "interfaces/IProtocolViews.sol", "lines": [[9, 15]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-98820",
+    "files": ["HousePool.sol", "interfaces/IHousePool.sol", "TrancheVault.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98820, primary report #98820 (@FestiveSRT) — https://reports.immunefi.com/plether/98820-sc-insight-document-that-frozen-degraded-and-terminal-deficit-states-reject-lp-entry-requests",
+    "notes": "IHousePool NatSpec omits the frozen, degraded and deficit blockers on new tranche deposit requests."
+  },
+  {
+    "id": "insight-98898",
+    "files": ["OrderLifecycleBook.sol", "libraries/ExecutionBlockNumberLib.sol", "OrderRouter.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-98898, primary report #98898 (@Bozwkd) — https://reports.immunefi.com/plether/98898-sc-insight-terminal-receipts-stamp-the-l1-ancestor-block-on-arbitrum-diverging-from-the-l2-commit-block",
+    "notes": "Order receipts stamp terminalBlock with the L1 block number on Arbitrum while commitBlock uses the L2 block."
+  },
+  {
+    "id": "insight-99154",
+    "files": ["HousePool.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99154, primary report #99154 (@crypt0n1337) — https://reports.immunefi.com/plether/99154-sc-insight-housepool-cancelpoolconfigproposal-does-not-emit-an-event-breaking-the-consistent-governance-event-pattern-used-by-all-other-admin-cancel-functions",
+    "notes": "HousePool.cancelPoolConfigProposal clears a pending pool-config proposal without emitting any event."
+  },
+  {
+    "id": "insight-99180",
+    "files": ["MarginClearinghouse.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99180, primary report #99180 (@crypt0n1337) — https://reports.immunefi.com/plether/99180-sc-insight-deposit-is-the-only-user-facing-function-on-marginclearinghouse-without-nonreentrant-breaking-the-contract-s-otherwise-consistent-reentrancy-guard-pattern",
+    "notes": "MarginClearinghouse.deposit(address,uint256) lacks the nonReentrant guard its sibling entry points apply.",
+    "sites": [
+      {"file": "MarginClearinghouse.sol", "lines": [[348, 353]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-99192",
+    "files": ["libraries/CfdEnginePlanLib.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99192, primary report #99192 (@crypt0n1337) — https://reports.immunefi.com/plether/99192-sc-insight-closepreview-executionfeeassets-natspec-says-the-fee-is-assessed-but-the-field-returns-the-capped-and-credited-value-which-is-zero-when-a-vpi-rebate-absorbs-the-fee",
+    "notes": "Close preview reports a zero execution fee on VPI-rebated closes, contrary to its NatSpec."
+  },
+  {
+    "id": "insight-99388",
+    "files": ["CfdEngine.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99388, primary report #99388 (@Bozwkd) — https://reports.immunefi.com/plether/99388-sc-insight-cei-deviation-in-cfdengine-settletraderclaim-claim-ledger-is-decremented-after-the-external-payout",
+    "notes": "settleTraderClaim pays out before decrementing the claim ledger, relying on the reentrancy guard."
+  },
+  {
+    "id": "insight-99417",
+    "files": ["PletherOracle.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99417, primary report #99417 (@FestiveSRT) — https://reports.immunefi.com/plether/99417-sc-insight-liquidations-have-no-sequencer-downtime-grace-period-although-the-repository-s-spot-package-already-implements-one-with-a-sequencer-uptime-feed",
+    "notes": "Permissionless liquidations have no sequencer-uptime check or post-restart grace period."
+  },
+  {
+    "id": "insight-99452",
+    "files": ["PositionProtectionBook.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99452, primary report #99452 (@Lion44261) — https://reports.immunefi.com/plether/99452-sc-insight-positionprotectionbook-storedprotection-can-be-packed-into-11-slots-instead-of-12",
+    "notes": "StoredProtection field order wastes a storage slot and adds a fresh storage write per protection created.",
+    "sites": [
+      {"file": "PositionProtectionBook.sol", "lines": [[137, 154]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-99453",
+    "files": ["CfdEngine.sol", "MarginClearinghouse.sol", "CfdEngineSettlementSidecar.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99453, primary report #99453 (@Psyone) — https://reports.immunefi.com/plether/99453-sc-insight-repeated-curve-and-carry-work-adds-51-574-gas-to-live-position-withdrawals",
+    "notes": "Live-position withdrawals repeat the terminal-curve sync and a same-timestamp carry checkpoint."
+  },
+  {
+    "id": "insight-99454",
+    "files": ["CfdEngine.sol", "CfdEngineSettlementSidecar.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99454, primary report #99454 (@Psyone) — https://reports.immunefi.com/plether/99454-sc-insight-repeated-borrow-base-sync-adds-gas-to-valid-close-commitments",
+    "notes": "Redundant borrow-base sync in close-order commitment costs traders extra gas."
+  },
+  {
+    "id": "insight-99598",
+    "files": ["interfaces/ICfdEngineTypes.sol", "interfaces/ICfdEngineLens.sol", "libraries/CfdEnginePlanLib.sol", "CfdEngineLens.sol", "router/OrderLiquidationBatchLogic.sol", "MarginClearinghouse.sol", "CfdEngine.sol", "CfdOrderPolicyEvaluatorBase.sol"],
+    "severity": "informational",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99598, primary report #99598 (@tinnohofficial) — https://reports.immunefi.com/plether/99598-sc-insight-liquidation-previews-understate-the-account-s-post-liquidation-settlement-by-the-keeper-share-when-the-account-liquidates-itself",
+    "notes": "Liquidation previews understate the account's retained settlement by the keeper share when the account liquidates itself."
+  },
+  {
+    "id": "insight-99769",
+    "files": ["router/OrderLiquidationBatchLogic.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99769, primary report #99769 (@FestiveSRT) — https://reports.immunefi.com/plether/99769-sc-insight-four-identical-pyth-fee-quote-and-require-blocks-in-orderliquidationbatchlogic-can-share-one-helper",
+    "notes": "Repeated Pyth-fee check in OrderLiquidationBatchLogic inflates a sidecar near the contract-size limit.",
+    "sites": [
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[556, 559]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-99916",
+    "files": ["PletherOracle.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-99916, primary report #99916 (@SuitableAstrix) — https://reports.immunefi.com/plether/99916-sc-insight-missing-per-leg-price-bounds-in-pletheroracle-allows-extreme-pyth-quotes-price-1-to-silently-distort-the-basket-mark",
+    "notes": "PletherOracle accepts anomalous single-leg Pyth quotes without per-leg bounds, distorting the basket mark."
+  },
+  {
+    "id": "insight-100049",
+    "files": ["TrancheVault.sol", "HousePool.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-100049, primary report #100049 (@FestiveSRT) — https://reports.immunefi.com/plether/100049-sc-insight-full-balance-redemption-exemption-is-checked-after-not-before-a-fallible-pool-pricing-view",
+    "notes": "Full-balance redemption exemption is checked after a fallible pool pricing call in TrancheVault."
+  },
+  {
+    "id": "insight-100082",
+    "files": ["router/OrderCommitHandler.sol", "router/OrderLiquidationBatchLogic.sol", "interfaces/IMarginClearinghouse.sol", "OrderRouterAdmin.sol", "OrderRouter.sol", "interfaces/IOrderRouterAccounting.sol", "MarginClearinghouse.sol", "CfdEngineLens.sol", "CfdOrderPolicyEvaluator.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-100082, primary report #100082 (@FestiveSRT) — https://reports.immunefi.com/plether/100082-sc-insight-queued-position-projection-walk-pays-two-unused-clearinghouse-reservation-reads-per-pending-order",
+    "notes": "Queued-position walk makes two unused MarginClearinghouse reads per pending order on every commit."
+  },
+  {
+    "id": "insight-100084",
+    "files": ["CfdEngine.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-100084, primary report #100084 (@FestiveSRT) — https://reports.immunefi.com/plether/100084-sc-insight-realized-carry-settlement-routes-through-the-engine-before-reaching-the-pool-adding-an-unnecessary-transfer",
+    "notes": "Realized carry takes a redundant hop through CfdEngine before reaching HousePool.",
+    "sites": [
+      {"file": "CfdEngine.sol", "lines": [[1421, 1432]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "insight-100103",
+    "files": ["CfdEngine.sol", "CfdEngineAdmin.sol", "CfdTypes.sol", "CfdEngineSettlementSidecar.sol", "CfdOrderPolicyEvaluatorBase.sol", "PositionProtectionBook.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-100103, primary report #100103 (@FestiveSRT) — https://reports.immunefi.com/plether/100103-sc-insight-riskparams-occupies-ten-storage-words-though-seven-of-its-ten-fields-are-tightly-bounded-enough-to-pack-into-one",
+    "notes": "RiskParams storage spans ten slots although seven bounded fields fit in one."
+  },
+  {
+    "id": "insight-100115",
+    "files": ["CfdEngine.sol", "CfdEnginePlanningReader.sol", "MarginClearinghouse.sol", "OrderRouter.sol", "router/OrderLiquidationBatchLogic.sol", "PositionProtectionBook.sol"],
+    "severity": "informational",
+    "win": "",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-INSIGHT-100115, primary report #100115 (@FestiveSRT) — https://reports.immunefi.com/plether/100115-sc-insight-enforce-engine-clearinghouse-and-router-host-abi-conformance-at-compile-time",
+    "notes": "CfdEngine, MarginClearinghouse and OrderRouter do not inherit the host interfaces their callers use."
+  }
+]

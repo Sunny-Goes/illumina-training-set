@@ -1,0 +1,598 @@
+diff --git a/packages/perps/src/CfdEngineProtocolLens.sol b/packages/perps/src/CfdEngineProtocolLens.sol
+index 134bc599..eac491b4 100644
+--- a/packages/perps/src/CfdEngineProtocolLens.sol
++++ b/packages/perps/src/CfdEngineProtocolLens.sol
+@@ -1,11 +1,15 @@
+ // SPDX-License-Identifier: AGPL-3.0
+ pragma solidity 0.8.35;
+ 
++import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+ import {CfdEngine} from "@plether/perps/CfdEngine.sol";
++import {CfdMath} from "@plether/perps/CfdMath.sol";
+ import {CfdTypes} from "@plether/perps/CfdTypes.sol";
+ import {HousePoolEngineViewTypes} from "@plether/perps/interfaces/HousePoolEngineViewTypes.sol";
+ import {ICfdEngineProtocolLens} from "@plether/perps/interfaces/ICfdEngineProtocolLens.sol";
+ import {ICfdEngineTypes} from "@plether/perps/interfaces/ICfdEngineTypes.sol";
++import {IOrderLifecycleBook} from "@plether/perps/interfaces/IOrderLifecycleBook.sol";
++import {IOrderRouterExecutionHost} from "@plether/perps/interfaces/IOrderRouterExecutionHost.sol";
+ import {ProtocolLensViewTypes} from "@plether/perps/interfaces/ProtocolLensViewTypes.sol";
+ import {OracleFreshnessPolicyLib} from "@plether/perps/libraries/OracleFreshnessPolicyLib.sol";
+ import {SolvencyAccountingLib} from "@plether/perps/libraries/SolvencyAccountingLib.sol";
+@@ -33,7 +37,7 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+ 
+     /// @notice Returns the canonical protocol accounting and solvency snapshot.
+     /// @dev Maximum liability is the larger side maximum-profit envelope. Withdrawal reserve is that liability plus all
+-    ///      trader claims and the liability-scaled settlement buffer; free settlement token is pool assets above the reserve; and
++    ///      trader claims, settlement buffer, and pending-open capacity. Free settlement token is pool assets above the reserve, and
+     ///      effective solvency assets are pool assets net of trader claims. Net physical assets equal canonical pool
+     ///      assets: treasury clearinghouse balances are separate custody and are reported without subtracting them.
+     ///      `hasLiveLiability` follows nonzero side maximum-profit envelopes rather than raw open interest.
+@@ -49,8 +53,8 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+     /// @notice Builds the engine-side snapshot consumed by HousePool accounting.
+     /// @dev Physical and net physical assets are current pool `totalAssets`; treasury clearinghouse balances are
+     ///      outside pool custody. Terminal delta, claims, maximum directional liability, open-position
+-    ///      status, and book version come from one authenticated Engine snapshot. The supplemental reserve is the
+-    ///      liability-scaled settlement buffer and affects withdrawals without changing terminal NAV.
++    ///      status, and book version come from one authenticated Engine snapshot. The supplemental reserve protects
++    ///      queued opening exposure and the settlement buffer from LP withdrawals without changing terminal NAV.
+     ///      Mark freshness is required whenever terminal price exposure exists. When gating is required,
+     ///      frozen-market policy uses `fadMaxStaleness`; live policy uses the tighter nonzero engine/pool limit. This
+     ///      function selects a limit but does not itself test the cached mark's age.
+@@ -64,9 +68,7 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+         snapshot.physicalAssets = poolAssets;
+         snapshot.netPhysicalAssets = poolAssets;
+         snapshot.maxLiabilityAssets = terminalSnapshot.maxDirectionalLiabilityAssets;
+-        snapshot.supplementalReservedAssets = SolvencyAccountingLib.settlementBufferTargetAssets(
+-            snapshot.maxLiabilityAssets, engineContract.settlementBufferBps()
+-        );
++        snapshot.supplementalReservedAssets = _withdrawalSupplement(snapshot.maxLiabilityAssets, poolAssets);
+         snapshot.terminalLpPriceDeltaAssets = terminalSnapshot.terminalLpPriceDeltaAssets;
+         snapshot.terminalNavBookVersion = terminalSnapshot.bookVersion;
+         snapshot.traderClaimBalanceAssets = terminalSnapshot.totalTraderClaimsAssets;
+@@ -88,6 +90,91 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+         }
+     }
+ 
++    /// @dev Holds capacity for pending opens only in the LP budget. The cap price bounds each lot's liability and
++    ///      skew contribution before its first eligible oracle update is known.
++    function _withdrawalSupplement(
++        uint256 liveMaxLiability,
++        uint256 poolAssets
++    ) private view returns (uint256) {
++        uint256 bufferBps = engineContract.settlementBufferBps();
++        IOrderLifecycleBook book = _lifecycleBook();
++        (uint256 pendingLong, uint256 pendingShort) =
++            address(book) == address(0) ? (uint256(0), uint256(0)) : book.unexpiredOpenLots();
++        if (pendingLong == 0 && pendingShort == 0) {
++            return SolvencyAccountingLib.settlementBufferTargetAssets(liveMaxLiability, bufferBps);
++        }
++
++        uint256 liabilityFloor;
++        uint256 worstLongSkew;
++        uint256 worstShortSkew;
++        {
++            uint256 capPrice = engineContract.CAP_PRICE();
++            (uint256 longLiability, uint256 longSize,,) = engineContract.sides(uint8(CfdTypes.Side.LONG));
++            (uint256 shortLiability, uint256 shortSize,,) = engineContract.sides(uint8(CfdTypes.Side.SHORT));
++            uint256 projectedLiability = SolvencyAccountingLib.getMaxLiability(
++                longLiability + pendingLong * capPrice, shortLiability + pendingShort * capPrice
++            );
++            liabilityFloor =
++                projectedLiability + SolvencyAccountingLib.settlementBufferTargetAssets(projectedLiability, bufferBps);
++            if (liabilityFloor >= poolAssets) {
++                return liabilityFloor - liveMaxLiability;
++            }
++
++            (worstLongSkew, worstShortSkew) =
++                _projectedSkew(book, longSize, shortSize, pendingLong, pendingShort, capPrice);
++        }
++        uint256 vpiFactor;
++        uint256 requiredDepth = liabilityFloor;
++        {
++            // Only orders that could finish on the heavier side need depth for the skew limit.
++            uint256 cappedSkew = Math.max(pendingLong == 0 ? 0 : worstLongSkew, pendingShort == 0 ? 0 : worstShortSkew);
++            uint256 maxSkewRatio;
++            (vpiFactor, maxSkewRatio,,,,,,,,) = engineContract.riskParams();
++            if (maxSkewRatio != 0) {
++                uint256 skewDepth = cappedSkew > Math.mulDiv(poolAssets, maxSkewRatio, CfdMath.WAD)
++                    ? poolAssets
++                    : Math.mulDiv(cappedSkew, CfdMath.WAD, maxSkewRatio, Math.Rounding.Ceil);
++                requiredDepth = Math.max(requiredDepth, skewDepth);
++            }
++        }
++        if (vpiFactor != 0 && requiredDepth < poolAssets) {
++            // A negative VPI cannot exceed the entire pre-open skew cost. That cost decreases with depth.
++            uint256 rebateSkew = Math.max(pendingShort == 0 ? 0 : worstLongSkew, pendingLong == 0 ? 0 : worstShortSkew);
++            (bool valid, uint256 maxRebate) = CfdMath.tryGetSkewCost(rebateSkew, requiredDepth, vpiFactor);
++            requiredDepth = valid ? Math.saturatingAdd(requiredDepth, maxRebate) : poolAssets;
++        }
++        return Math.min(requiredDepth, poolAssets) - liveMaxLiability;
++    }
++
++    function _projectedSkew(
++        IOrderLifecycleBook book,
++        uint256 longSize,
++        uint256 shortSize,
++        uint256 pendingLong,
++        uint256 pendingShort,
++        uint256 capPrice
++    ) private view returns (uint256 longSkew, uint256 shortSkew) {
++        (uint256 closingLong, uint256 closingShort) = book.unexpiredCloseLots();
++        uint256 longLots = longSize / CfdTypes.SIZE_QUANTUM;
++        uint256 shortLots = shortSize / CfdTypes.SIZE_QUANTUM;
++        // Opposing interest may close ahead of an open. Credit only the live lots that queued closes cannot remove.
++        longSkew = Math.saturatingSub(longLots + pendingLong, Math.saturatingSub(shortLots, closingShort)) * capPrice;
++        shortSkew = Math.saturatingSub(shortLots + pendingShort, Math.saturatingSub(longLots, closingLong)) * capPrice;
++    }
++
++    function _lifecycleBook() private view returns (IOrderLifecycleBook) {
++        address router = engineContract.orderRouter();
++        if (router.code.length == 0) {
++            return IOrderLifecycleBook(address(0));
++        }
++        // The production router binds its book at construction. Direct engine integrations may have no order queue.
++        try IOrderRouterExecutionHost(router).lifecycleBook() returns (address boundBook) {
++            return IOrderLifecycleBook(boundBook);
++        } catch {
++            return IOrderLifecycleBook(address(0));
++        }
++    }
++
+     /// @notice Returns cached-mark time and current runtime mode flags used by HousePool.
+     /// @return snapshot Latest mark publish time plus oracle-frozen and degraded-mode flags.
+     function getHousePoolStatusSnapshot()
+@@ -121,10 +208,8 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+         snapshot.netPhysicalAssets = solvencyState.netPhysicalAssets;
+         snapshot.maxLiabilityAssets = maxLiabilityAssets;
+         snapshot.effectiveSolvencyAssets = solvencyState.effectiveAssets;
+-        uint256 settlementBufferAssets = SolvencyAccountingLib.settlementBufferTargetAssets(
+-            maxLiabilityAssets, engineContract.settlementBufferBps()
+-        );
+-        snapshot.withdrawalReservedAssets = solvencyState.withdrawalReservedAssets + settlementBufferAssets;
++        snapshot.withdrawalReservedAssets =
++            solvencyState.withdrawalReservedAssets + _withdrawalSupplement(maxLiabilityAssets, poolAssets);
+         snapshot.freeAssets =
+             poolAssets > snapshot.withdrawalReservedAssets ? poolAssets - snapshot.withdrawalReservedAssets : 0;
+         snapshot.protocolTreasuryBalanceAssets = protocolTreasuryBalanceAssets;
+diff --git a/packages/perps/src/HousePool.sol b/packages/perps/src/HousePool.sol
+index fceb093d..cac185dd 100644
+--- a/packages/perps/src/HousePool.sol
++++ b/packages/perps/src/HousePool.sol
+@@ -839,8 +839,7 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         RedemptionPhase memory juniorPhase;
+         juniorPhase.pricingPrincipal = juniorPrincipal;
+         juniorPhase.pricingSupply = _juniorShareSupply();
+-        uint256 freeAssets =
+-            _buildWithdrawalSnapshot(accountingSnapshot, unassignedAssets, _pendingClaimantBucketAssets()).freeAssets;
++        uint256 freeAssets = _getWithdrawalSnapshot(accountingSnapshot).freeAssets;
+ 
+         RedemptionPhase memory seniorPhase = RedemptionPhase({
+             pricingPrincipal: seniorPrincipal,
+@@ -1233,12 +1232,12 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+     ///      view does not itself apply degraded-mode or mark-freshness liveness gates.
+     /// @return Free settlement token available to the tranche withdrawal waterfall (6 decimals)
+     function getFreeAssets() public view returns (uint256) {
+-        return _getWithdrawalSnapshot().freeAssets;
++        return _getWithdrawalSnapshot(_getHousePoolInputSnapshot()).freeAssets;
+     }
+ 
+     /// @inheritdoc IHousePool
+     /// @dev Reads live side aggregates because the terminal-NAV lens rejects reads during engine settlement.
+-    ///      At rest, the same reserve components and withdrawal-snapshot arithmetic back `getFreeAssets()`.
++    ///      Pending-open capacity applies to LP withdrawals. Engine settlement uses the live-position reserve.
+     function getSettlementFreeAssets() public view override returns (uint256) {
+         (uint256 longMaxProfitAssets,,,) = ENGINE.sides(0);
+         (uint256 shortMaxProfitAssets,,,) = ENGINE.sides(1);
+@@ -1251,7 +1250,7 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         accountingSnapshot.traderClaimBalanceAssets = ENGINE.totalTraderClaimBalanceAssets();
+         accountingSnapshot.supplementalReservedAssets =
+             SolvencyAccountingLib.settlementBufferTargetAssets(maxLiabilityAssets, ENGINE.settlementBufferBps());
+-        return _buildWithdrawalSnapshot(accountingSnapshot, unassignedAssets, _pendingClaimantBucketAssets()).freeAssets;
++        return _getWithdrawalSnapshot(accountingSnapshot).freeAssets;
+     }
+ 
+     /// @notice Returns the current stored senior principal that pool liquidity permits withdrawing.
+@@ -1260,10 +1259,13 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+     ///      requires a Router-bound mark published in the current epoch.
+     /// @return Withdrawable senior settlement token, capped by free settlement token and `seniorPrincipal` (6 decimals)
+     function getMaxSeniorWithdraw() public view returns (uint256) {
+-        if (!_withdrawalsLive(_getHousePoolInputSnapshot(), _getHousePoolStatusSnapshot())) {
++        HousePoolEngineViewTypes.HousePoolInputSnapshot memory accountingSnapshot = _getHousePoolInputSnapshot();
++        if (!_withdrawalsLive(accountingSnapshot, _getHousePoolStatusSnapshot())) {
+             return 0;
+         }
+-        return HousePoolWithdrawalPreviewLib.seniorWithdrawCap(getFreeAssets(), seniorPrincipal);
++        return HousePoolWithdrawalPreviewLib.seniorWithdrawCap(
++            _getWithdrawalSnapshot(accountingSnapshot).freeAssets, seniorPrincipal
++        );
+     }
+ 
+     /// @notice Returns stored-state capacity available to matured junior redemption demand.
+@@ -1273,13 +1275,14 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+     ///      Router-bound mark required for execution with open positions outside frozen mode.
+     /// @return Junior funding capacity in settlement token, before controller-specific queue limits
+     function getMaxJuniorWithdraw() public view returns (uint256) {
+-        if (!_withdrawalsLive(_getHousePoolInputSnapshot(), _getHousePoolStatusSnapshot())) {
++        HousePoolEngineViewTypes.HousePoolInputSnapshot memory accountingSnapshot = _getHousePoolInputSnapshot();
++        if (!_withdrawalsLive(accountingSnapshot, _getHousePoolStatusSnapshot())) {
+             return 0;
+         }
+         if (seniorVault != address(0) && _hasMaturedRedeemHead(seniorVault, currentLpEpoch())) {
+             return 0;
+         }
+-        return _juniorSettlementCapacity(getFreeAssets(), _getWaterfallState());
++        return _juniorSettlementCapacity(_getWithdrawalSnapshot(accountingSnapshot).freeAssets, _getWaterfallState());
+     }
+ 
+     /// @notice Returns tranche principals and withdrawal caps as if reconcile ran right now.
+@@ -1440,8 +1443,7 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+     function getPoolLiquidityView() external view returns (PoolLiquidityView memory viewData) {
+         HousePoolEngineViewTypes.HousePoolInputSnapshot memory accountingSnapshot = _getHousePoolInputSnapshot();
+         HousePoolEngineViewTypes.HousePoolStatusSnapshot memory statusSnapshot = _getHousePoolStatusSnapshot();
+-        HousePoolAccountingLib.WithdrawalSnapshot memory withdrawalSnapshot =
+-            _buildWithdrawalSnapshot(accountingSnapshot, unassignedAssets, _pendingClaimantBucketAssets());
++        HousePoolAccountingLib.WithdrawalSnapshot memory withdrawalSnapshot = _getWithdrawalSnapshot(accountingSnapshot);
+         viewData.totalAssets = totalAssets();
+         viewData.freeAssets = withdrawalSnapshot.freeAssets;
+         viewData.withdrawalReservedAssets = withdrawalSnapshot.reserved;
+@@ -1598,12 +1600,10 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         _applyPendingClaimantBucketsLive(settleableClaimantBuckets, claimantBuckets, allowRevenueContinuation);
+     }
+ 
+-    function _getWithdrawalSnapshot()
+-        internal
+-        view
+-        returns (HousePoolAccountingLib.WithdrawalSnapshot memory snapshot)
+-    {
+-        return _buildWithdrawalSnapshot(_getHousePoolInputSnapshot(), unassignedAssets, _pendingClaimantBucketAssets());
++    function _getWithdrawalSnapshot(
++        HousePoolEngineViewTypes.HousePoolInputSnapshot memory accountingSnapshot
++    ) internal view returns (HousePoolAccountingLib.WithdrawalSnapshot memory) {
++        return _buildWithdrawalSnapshot(accountingSnapshot, unassignedAssets, _pendingClaimantBucketAssets());
+     }
+ 
+     function _buildHousePoolContext(
+diff --git a/packages/perps/src/OrderLifecycleBook.sol b/packages/perps/src/OrderLifecycleBook.sol
+index 41b400aa..7ead403b 100644
+--- a/packages/perps/src/OrderLifecycleBook.sol
++++ b/packages/perps/src/OrderLifecycleBook.sol
+@@ -3,12 +3,14 @@ pragma solidity 0.8.35;
+ 
+ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
+ import {CfdEnginePlanTypes} from "@plether/perps/CfdEnginePlanTypes.sol";
++import {CfdTypes} from "@plether/perps/CfdTypes.sol";
+ import {OrderV3Types} from "@plether/perps/OrderV3Types.sol";
+ import {ICfdEngineCore} from "@plether/perps/interfaces/ICfdEngineCore.sol";
+ import {ICfdEngineTypes} from "@plether/perps/interfaces/ICfdEngineTypes.sol";
+ import {ICfdOrderPolicyEvaluator} from "@plether/perps/interfaces/ICfdOrderPolicyEvaluator.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
+ import {IOrderLifecycleBook} from "@plether/perps/interfaces/IOrderLifecycleBook.sol";
++import {IOrderRouterEmergencyAdmin} from "@plether/perps/interfaces/IOrderRouterEmergencyAdmin.sol";
+ import {IOrderRouterErrors} from "@plether/perps/interfaces/IOrderRouterErrors.sol";
+ 
+ /// @dev Minimal Router surface used to keep execution-config hashing outside size-constrained Router bytecode.
+@@ -130,6 +132,10 @@ contract OrderLifecycleBook is IOrderLifecycleBook {
+         StoredCommitment commitment;
+         StoredExecutionBounds bounds;
+         OrderV3Types.OrderTiming timing;
++        uint128 reserveLots;
++        uint64 reserveCutoff;
++        CfdTypes.Side reserveSide;
++        bool reservesClose;
+     }
+ 
+     /// @notice Ephemeral policy and identity required to authenticate terminal settlement.
+@@ -142,6 +148,115 @@ contract OrderLifecycleBook is IOrderLifecycleBook {
+     mapping(uint64 orderId => OrderV3Types.TerminalOutcome terminalOutcome) private _outcomes;
+     mapping(uint64 orderId => OrderV3Types.OrderTiming timing) private _terminalTiming;
+ 
++    // Each successive level covers four buckets of the previous level. Absolute timestamp keys let late cleanup
++    // remove old lots without touching the same relative slot in a later interval.
++    uint256 private constant DEADLINE_LEVELS = 5;
++    uint256 private constant CLOSE_RESERVES = type(uint256).max;
++
++    struct ReserveWindow {
++        uint64 latestDeadline;
++        uint64 pendingCount;
++        uint64 riskOffCutoff;
++    }
++
++    ReserveWindow private _openReserveWindow;
++    ReserveWindow private _closeReserveWindow;
++    mapping(uint256 group => mapping(uint256 bucket => uint256[2] lotsBySide))[DEADLINE_LEVELS] private _lotsByDeadline;
++
++    /// @inheritdoc IOrderLifecycleBook
++    function unexpiredOpenLots() external view override returns (uint256 longLots, uint256 shortLots) {
++        ReserveWindow memory window = _openReserveWindow;
++        if (
++            window.pendingCount == 0 || block.timestamp > window.latestDeadline
++                || window.riskOffCutoff != _riskOffCutoff()
++        ) {
++            return (0, 0);
++        }
++        return _unexpiredLots(window.riskOffCutoff, window.latestDeadline);
++    }
++
++    /// @inheritdoc IOrderLifecycleBook
++    function unexpiredCloseLots() external view override returns (uint256 longLots, uint256 shortLots) {
++        ReserveWindow memory window = _closeReserveWindow;
++        if (window.pendingCount == 0 || block.timestamp > window.latestDeadline) {
++            return (0, 0);
++        }
++        return _unexpiredLots(CLOSE_RESERVES, window.latestDeadline);
++    }
++
++    function _unexpiredLots(
++        uint256 group,
++        uint64 latestDeadline
++    ) private view returns (uint256 longLots, uint256 shortLots) {
++        uint256 cursor = block.timestamp;
++        uint256 last = latestDeadline;
++
++        // Include the deadline itself. Sum the buckets before the next aligned boundary at each level, then sum
++        // 256-second buckets up to the latest committed deadline. The Router limits that horizon to one hour.
++        for (uint256 level; level < DEADLINE_LEVELS; ++level) {
++            uint256 end = level + 1 == DEADLINE_LEVELS ? last + 1 : ((cursor + 3) / 4) * 4;
++            for (; cursor < end; ++cursor) {
++                uint256[2] storage lots = _lotsByDeadline[level][group][cursor];
++                longLots += lots[0];
++                shortLots += lots[1];
++            }
++            cursor /= 4;
++            last /= 4;
++        }
++    }
++
++    function _updateReserveLots(
++        uint256 group,
++        CfdTypes.Side side,
++        uint128 lots,
++        uint64 deadline,
++        bool add
++    ) private {
++        uint256 sideIndex = uint256(side);
++        uint256 bucket = deadline;
++        for (uint256 level; level < DEADLINE_LEVELS; ++level) {
++            uint256 total = _lotsByDeadline[level][group][bucket][sideIndex];
++            _lotsByDeadline[level][group][bucket][sideIndex] = add ? total + lots : total - lots;
++            bucket /= 4;
++        }
++    }
++
++    function _riskOffCutoff() private view returns (uint64) {
++        return IOrderRouterEmergencyAdmin(IOrderLifecycleRouterConfigView(ROUTER).admin()).riskOffOrderCutoff();
++    }
++
++    function _addReserve(
++        StoredPendingIntent storage pending,
++        OrderV3Types.OrderRequest calldata request,
++        uint64 deadline
++    ) private {
++        uint256 lots = request.sizeDelta / CfdTypes.SIZE_QUANTUM;
++        if (lots == 0) {
++            return;
++        }
++        pending.reserveLots = request.isClose ? SafeCast.toUint128(lots) : SafeCast.toUint112(lots);
++        pending.reserveSide = request.side;
++        pending.reservesClose = request.isClose;
++
++        ReserveWindow storage window = _closeReserveWindow;
++        uint256 group = CLOSE_RESERVES;
++        if (!request.isClose) {
++            uint64 cutoff = _riskOffCutoff();
++            pending.reserveCutoff = cutoff;
++            group = cutoff;
++            if (_openReserveWindow.riskOffCutoff != cutoff) {
++                // All opens in the earlier group are permanently invalid, including after unpause.
++                _openReserveWindow = ReserveWindow({latestDeadline: 0, pendingCount: 0, riskOffCutoff: cutoff});
++            }
++            window = _openReserveWindow;
++        }
++        ++window.pendingCount;
++        if (deadline > window.latestDeadline) {
++            window.latestDeadline = deadline;
++        }
++        _updateReserveLots(group, request.side, pending.reserveLots, deadline, true);
++    }
++
+     modifier onlyRouter() {
+         if (msg.sender != ROUTER) {
+             revert OrderLifecycleBook__Unauthorized();
+@@ -302,6 +417,7 @@ contract OrderLifecycleBook is IOrderLifecycleBook {
+         pending.intentHash = intentHash;
+         pending.executionBountyAssets = executionBountyAssets;
+         pending.timing = timing;
++        _addReserve(pending, request, timing.executionDeadline);
+         pending.bounds = StoredExecutionBounds({
+             submitBy: request.bounds.submitBy,
+             executionWindowSeconds: request.bounds.executionWindowSeconds,
+@@ -449,6 +565,16 @@ contract OrderLifecycleBook is IOrderLifecycleBook {
+             receiptHash: receiptHash
+         });
+         _terminalTiming[receipt.orderId] = pending.timing;
++        if (pending.reserveLots != 0) {
++            uint256 group = pending.reserveCutoff;
++            if (pending.reservesClose) {
++                group = CLOSE_RESERVES;
++                --_closeReserveWindow.pendingCount;
++            } else if (pending.reserveCutoff == _openReserveWindow.riskOffCutoff) {
++                --_openReserveWindow.pendingCount;
++            }
++            _updateReserveLots(group, pending.reserveSide, pending.reserveLots, pending.timing.executionDeadline, false);
++        }
+         delete _pendingIntents[receipt.orderId];
+         delete _protectionAttempts[receipt.orderId];
+ 
+diff --git a/packages/perps/src/interfaces/HousePoolEngineViewTypes.sol b/packages/perps/src/interfaces/HousePoolEngineViewTypes.sol
+index 1fe56277..66f38271 100644
+--- a/packages/perps/src/interfaces/HousePoolEngineViewTypes.sol
++++ b/packages/perps/src/interfaces/HousePoolEngineViewTypes.sol
+@@ -13,8 +13,8 @@ library HousePoolEngineViewTypes {
+     /// @param netPhysicalAssets Canonical pool assets, equal to physicalAssets. Treasury settlement is held
+     ///        separately in the clearinghouse and must not be subtracted again; trader claims are also separate.
+     /// @param maxLiabilityAssets Larger of the long-side and short-side maximum-profit envelopes.
+-    /// @param supplementalReservedAssets Additional senior reservation supplied by the engine, including protected
+-    ///        settlement headroom that does not affect terminal NAV.
++    /// @param supplementalReservedAssets Protected settlement headroom and pending-open backing for LP withdrawals.
++    ///        This supplemental reserve does not affect terminal NAV.
+     /// @param terminalLpPriceDeltaAssets Signed terminal mark-to-close delta attributable to LPs.
+     /// @param terminalNavBookVersion Monotonic terminal-NAV book version captured with the engine snapshot.
+     /// @param traderClaimBalanceAssets Aggregate unpaid trader claims senior to fresh discretionary payouts.
+diff --git a/packages/perps/src/interfaces/ICfdEngineProtocolLens.sol b/packages/perps/src/interfaces/ICfdEngineProtocolLens.sol
+index 7e4d68f0..efabcb7d 100644
+--- a/packages/perps/src/interfaces/ICfdEngineProtocolLens.sol
++++ b/packages/perps/src/interfaces/ICfdEngineProtocolLens.sol
+@@ -25,7 +25,7 @@ interface ICfdEngineProtocolLens {
+     /// @notice Builds the HousePool accounting snapshot against a caller-supplied freshness limit.
+     /// @dev Reports custody-capped `HousePool.totalAssets()` plus one authenticated Engine terminal-NAV snapshot:
+     ///      signed LP terminal delta, trader claims, larger-side maximum liability, book version, and position flags.
+-    ///      Supplemental reserve is the liability-scaled settlement buffer. Open positions require freshness; frozen
++    ///      Supplemental reserve includes the settlement buffer and pending-open capacity. Open positions require freshness; frozen
+     ///      mode uses `fadMaxStaleness`, while live policy selects the tighter nonzero engine/pool limit. This function
+     ///      selects but does not test the age.
+     /// @param markStalenessLimit Pool-configured live mark age limit in seconds; zero delegates to the engine limit
+diff --git a/packages/perps/src/interfaces/IOrderLifecycleBook.sol b/packages/perps/src/interfaces/IOrderLifecycleBook.sol
+index 34790262..c093e3d2 100644
+--- a/packages/perps/src/interfaces/IOrderLifecycleBook.sol
++++ b/packages/perps/src/interfaces/IOrderLifecycleBook.sol
+@@ -159,6 +159,12 @@ interface IOrderLifecycleBook {
+         uint64 orderId
+     ) external view returns (OrderV3Types.OrderTiming memory);
+ 
++    /// @notice Pending opening lots by side through their deadlines, excluding risk-off invalidated orders.
++    function unexpiredOpenLots() external view returns (uint256 longLots, uint256 shortLots);
++
++    /// @notice Queued closing lots by side through their deadlines.
++    function unexpiredCloseLots() external view returns (uint256 longLots, uint256 shortLots);
++
+     function pendingPolicy(
+         uint64 orderId
+     ) external view returns (OrderV3Types.ExecutionBounds memory bounds);
+diff --git a/packages/perps/src/interfaces/ProtocolLensViewTypes.sol b/packages/perps/src/interfaces/ProtocolLensViewTypes.sol
+index 4b4736db..bc94a20f 100644
+--- a/packages/perps/src/interfaces/ProtocolLensViewTypes.sol
++++ b/packages/perps/src/interfaces/ProtocolLensViewTypes.sol
+@@ -12,8 +12,8 @@ library ProtocolLensViewTypes {
+     ///        separately in the clearinghouse and must not be subtracted again; trader claims are also separate.
+     /// @param maxLiabilityAssets Larger of the long-side and short-side maximum-profit envelopes.
+     /// @param effectiveSolvencyAssets Pool assets after aggregate trader claims, floored at zero.
+-    /// @param withdrawalReservedAssets Maximum position liability, aggregate trader claims, and settlement buffer.
+-    /// @param freeAssets Pool assets above maximum position liability, aggregate trader claims, and settlement buffer.
++    /// @param withdrawalReservedAssets Position liability, trader claims, settlement buffer, and pending-open capacity.
++    /// @param freeAssets Pool assets above the withdrawal reserve.
+     /// @param protocolTreasuryBalanceAssets Settlement credited to the protocol treasury in the clearinghouse.
+     /// @param totalTraderClaimBalanceAssets Aggregate unpaid trader claims.
+     /// @param degradedMode Whether the engine has entered insolvency-protection mode.
+diff --git a/packages/perps/src/libraries/CfdEnginePlanLib.sol b/packages/perps/src/libraries/CfdEnginePlanLib.sol
+index b576415e..4134d499 100644
+--- a/packages/perps/src/libraries/CfdEnginePlanLib.sol
++++ b/packages/perps/src/libraries/CfdEnginePlanLib.sol
+@@ -11,6 +11,7 @@ import {CloseAccountingLib} from "@plether/perps/libraries/CloseAccountingLib.so
+ import {LiquidationAccountingLib} from "@plether/perps/libraries/LiquidationAccountingLib.sol";
+ import {MarginClearinghouseAccountingLib} from "@plether/perps/libraries/MarginClearinghouseAccountingLib.sol";
+ import {OpenAccountingLib} from "@plether/perps/libraries/OpenAccountingLib.sol";
++import {OrderFailurePolicyLib} from "@plether/perps/libraries/OrderFailurePolicyLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
+ import {SolvencyAccountingLib} from "@plether/perps/libraries/SolvencyAccountingLib.sol";
+ 
+@@ -79,17 +80,7 @@ library CfdEnginePlanLib {
+     function getOpenFailurePolicyCategory(
+         CfdEnginePlanTypes.OpenRevertCode code
+     ) internal pure returns (CfdEnginePlanTypes.OpenFailurePolicyCategory) {
+-        if (
+-            code == CfdEnginePlanTypes.OpenRevertCode.MUST_CLOSE_OPPOSING
+-                || code == CfdEnginePlanTypes.OpenRevertCode.POSITION_TOO_SMALL
+-                || code == CfdEnginePlanTypes.OpenRevertCode.SKEW_TOO_HIGH
+-                || code == CfdEnginePlanTypes.OpenRevertCode.INSUFFICIENT_INITIAL_MARGIN
+-                || code == CfdEnginePlanTypes.OpenRevertCode.SOLVENCY_EXCEEDED
+-                || code == CfdEnginePlanTypes.OpenRevertCode.INVALID_SIZE_QUANTUM
+-                || code == CfdEnginePlanTypes.OpenRevertCode.LIQUIDATION_RESERVE_UNFUNDED
+-                || code == CfdEnginePlanTypes.OpenRevertCode.VPI_REBATE_RESERVE_UNFUNDED
+-                || code == CfdEnginePlanTypes.OpenRevertCode.NUMERIC_DOMAIN_EXCEEDED
+-        ) {
++        if (OrderFailurePolicyLib.isPredictablyInvalidOpen(uint8(code), true)) {
+             return CfdEnginePlanTypes.OpenFailurePolicyCategory.CommitTimeRejectable;
+         }
+ 
+diff --git a/packages/perps/src/libraries/OrderFailurePolicyLib.sol b/packages/perps/src/libraries/OrderFailurePolicyLib.sol
+index 2235fbf1..737d6583 100644
+--- a/packages/perps/src/libraries/OrderFailurePolicyLib.sol
++++ b/packages/perps/src/libraries/OrderFailurePolicyLib.sol
+@@ -7,13 +7,28 @@ import {CfdEnginePlanTypes} from "@plether/perps/CfdEnginePlanTypes.sol";
+ /// @notice Classifies planner failures that the router can reject deterministically at commit time.
+ library OrderFailurePolicyLib {
+ 
+-    /// @notice Returns whether an open failure category is predictable from commit-time state.
+-    /// @param category Planner-assigned open failure policy category.
++    // Use masks to keep the shared rejection policy within the Router sidecar's runtime size limit.
++    uint256 private constant POOL_AND_NUMERIC_FAILURES = (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.SKEW_TOO_HIGH))
++        | (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.SOLVENCY_EXCEEDED))
++        | (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.NUMERIC_DOMAIN_EXCEEDED));
++    uint256 private constant FRESH_MARK_FAILURES = POOL_AND_NUMERIC_FAILURES
++        | (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.MUST_CLOSE_OPPOSING))
++        | (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.POSITION_TOO_SMALL))
++        | (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.INSUFFICIENT_INITIAL_MARGIN))
++        | (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.INVALID_SIZE_QUANTUM))
++        | (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.LIQUIDATION_RESERVE_UNFUNDED))
++        | (1 << uint8(CfdEnginePlanTypes.OpenRevertCode.VPI_REBATE_RESERVE_UNFUNDED));
++
++    /// @notice Returns whether an open failure is predictable at commit time under the given mark policy.
++    /// @param code Numeric planner failure code.
++    /// @param freshMark Whether the order is assessed against a fresh reference mark.
+     /// @return Whether the router should reject the order before enqueueing it.
+     function isPredictablyInvalidOpen(
+-        CfdEnginePlanTypes.OpenFailurePolicyCategory category
++        uint8 code,
++        bool freshMark
+     ) internal pure returns (bool) {
+-        return category == CfdEnginePlanTypes.OpenFailurePolicyCategory.CommitTimeRejectable;
++        uint256 failures = freshMark ? FRESH_MARK_FAILURES : POOL_AND_NUMERIC_FAILURES;
++        return failures & (uint256(1) << code) != 0;
+     }
+ 
+ }
+diff --git a/packages/perps/src/router/OrderLiquidationBatchLogic.sol b/packages/perps/src/router/OrderLiquidationBatchLogic.sol
+index 3237d413..e952883c 100644
+--- a/packages/perps/src/router/OrderLiquidationBatchLogic.sol
++++ b/packages/perps/src/router/OrderLiquidationBatchLogic.sol
+@@ -18,7 +18,6 @@ import {IOrderRouterErrors} from "@plether/perps/interfaces/IOrderRouterErrors.s
+ import {IPletherOracle} from "@plether/perps/interfaces/IPletherOracle.sol";
+ import {IPositionProtectionBook} from "@plether/perps/interfaces/IPositionProtectionBook.sol";
+ import {PositionProtectionTypes} from "@plether/perps/interfaces/PositionProtectionTypes.sol";
+-import {CfdEnginePlanLib} from "@plether/perps/libraries/CfdEnginePlanLib.sol";
+ import {OracleFreshnessPolicyLib} from "@plether/perps/libraries/OracleFreshnessPolicyLib.sol";
+ import {OrderFailurePolicyLib} from "@plether/perps/libraries/OrderFailurePolicyLib.sol";
+ import {OrderValidationLib} from "@plether/perps/libraries/OrderValidationLib.sol";
+@@ -428,20 +427,23 @@ abstract contract OrderLiquidationBatchLogic is IOrderRouterErrors {
+         }
+ 
+         uint64 commitMarkTime = engine.lastMarkTime();
+-        uint8 revertCode =
+-            host.engineLensForCommit().previewOpenRevertCode(account, side, sizeDelta, marginDelta, commitPrice);
+-        if (revertCode == uint8(CfdEnginePlanTypes.OpenRevertCode.NUMERIC_DOMAIN_EXCEEDED)) {
++        uint8 revertCode = uint8(
++            CfdEnginePlanTypes.OpenRevertCode(
++                host.engineLensForCommit().previewOpenRevertCode(account, side, sizeDelta, marginDelta, commitPrice)
++            )
++        );
++        // Pending opens reserve pool capacity immediately. Enforce pool-risk failures even on a stale mark.
++        if (OrderFailurePolicyLib.isPredictablyInvalidOpen(revertCode, false)) {
+             revert OrderRouter__PredictableOpenInvalid(revertCode);
+         }
+         // A queued close can remove an opposing live position before this open reaches the FIFO head.
+-        if (commitMarkTime != 0 && revertCode != opposingCode) {
++        if (
++            commitMarkTime != 0 && revertCode != opposingCode
++                && OrderFailurePolicyLib.isPredictablyInvalidOpen(revertCode, true)
++        ) {
+             IPletherOracle.PolicySnapshot memory policy = host.pletherOracle().getOrderExecutionPolicy(false);
+             if (!OracleFreshnessPolicyLib.isStale(commitMarkTime, policy.maxStaleness, block.timestamp)) {
+-                CfdEnginePlanTypes.OpenFailurePolicyCategory failureCategory =
+-                    CfdEnginePlanLib.getOpenFailurePolicyCategory(CfdEnginePlanTypes.OpenRevertCode(revertCode));
+-                if (OrderFailurePolicyLib.isPredictablyInvalidOpen(failureCategory)) {
+-                    revert OrderRouter__PredictableOpenInvalid(revertCode);
+-                }
++                revert OrderRouter__PredictableOpenInvalid(revertCode);
+             }
+         }
+ 
