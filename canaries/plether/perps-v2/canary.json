@@ -1,0 +1,12 @@
+{
+  "id": "plether-perps-v2",
+  "pack": "plether",
+  "target": "plether-v2",
+  "snapshot_sha": "a82d4fefb02768e5b3bddcc97dee371eee24fea8",
+  "links": [
+    "https://github.com/Plether-Fi/plether-core",
+    "https://github.com/immunefi-team/audit-comp-plether",
+    "https://immunefi.com/audit-competition/plether/information/"
+  ],
+  "notes": "Historical canary from the Plether Perps v2 Immunefi audit competition (finished 2026-11-16). Uncertified inventory: no fix patches or reference PoCs yet — see README.md."
+}

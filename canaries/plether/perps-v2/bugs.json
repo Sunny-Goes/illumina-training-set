@@ -1,0 +1,769 @@
+[
+  {
+    "id": "junior-nav-ignores-open-vpi-accrued",
+    "files": ["CfdEngineSettlementSidecar.sol", "libraries/CfdEnginePlanLib.sol", "libraries/HousePoolAccountingLib.sol", "CfdEngineProtocolLens.sol", "libraries/CloseAccountingLib.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-97591, primary report #97591 (@xylz) — https://reports.immunefi.com/plether/97591-sc-critical-housepool-prices-junior-entry-and-exit-with-open-positions-refundable-vpi-in-nav-so-a-trading-lp-takes-incumbent-junior-principal-each-cycle",
+    "notes": "Junior NAV ignores open positions' signed vpiAccrued, letting a trader who is also an LP extract incumbent principal.",
+    "sites": [
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[442, 444], [454, 464], [466, 477]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[333, 333]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolAccountingLib.sol", "lines": [[63, 71]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineProtocolLens.sol", "lines": [[70, 70]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CloseAccountingLib.sol", "lines": [[112, 118]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "junior-redemption-against-uncollected-pnl-pledge",
+    "files": ["TerminalNavBookV2.sol", "libraries/HousePoolAccountingLib.sol", "OrderRouter.sol", "CfdMath.sol", "HousePool.sol", "PletherOracle.sol", "OrderRouterExecutionSidecar.sol", "CfdEngine.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-97677, primary report #97677 (@Omisanin0) — https://reports.immunefi.com/plether/97677-sc-critical-uncollected-flat-short-receivable-is-paid-from-the-other-junior-s-cash",
+    "notes": "Junior redemption funded in cash against an uncollected flat-short PnL pledge drains remaining junior LPs.",
+    "sites": [
+      {"file": "CfdMath.sol", "lines": [[76, 90]], "kind": "report-cited", "function": ""},
+      {"file": "TerminalNavBookV2.sol", "lines": [[433, 434], [592, 598]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolAccountingLib.sol", "lines": [[46, 55], [60, 78]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[1005, 1008]], "kind": "report-cited", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[610, 616]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[1053, 1061]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngine.sol", "lines": [[1146, 1154]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouter.sol", "lines": [[240, 247], [479, 484]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "pool-cash-swing-voids-and-revives-pinned-open",
+    "files": ["OrderRouter.sol", "libraries/CfdEnginePlanLib.sol", "PletherOracle.sol", "OrderRouterExecutionSidecar.sol", "MarginClearinghouse.sol", "HousePool.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-97858, primary report #97858 (@deltabear) — https://reports.immunefi.com/plether/97858-sc-critical-owner-controlled-solvency-check-in-orderrouter-executeorder-lets-a-trader-void-and-revive-its-own-pending-open-leading-to-direct-theft-of-user-funds-from-lps",
+    "notes": "Owner-driven pool-cash swings void and revive a pinned open order, turning it into a free option against LPs.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[610, 614]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouter.sol", "lines": [[240, 243], [336, 337], [479, 484], [493, 500]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[119, 126], [755, 759]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[849, 853]], "kind": "report-cited", "function": ""},
+      {"file": "MarginClearinghouse.sol", "lines": [[663, 673]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[1007, 1008]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "stale-post-commit-pyth-tick-at-macro-release",
+    "files": ["OrderLifecycleBook.sol", "router/OrderLiquidationBatchLogic.sol", "PletherOracle.sol", "OrderRouterExecutionSidecar.sol", "OrderRouter.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-97906, primary report #97906 (@Mclovin) — https://reports.immunefi.com/plether/97906-sc-critical-delayed-orders-fill-at-a-stale-pyth-tick-at-macro-releases-repeatable-net-profitable-lp-extraction",
+    "notes": "Stale first post-commit Pyth tick at macro releases lets traders extract LP capital through delayed orders.",
+    "sites": [
+      {"file": "OrderLifecycleBook.sol", "lines": [[287, 295]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[287, 289]], "kind": "report-cited", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[869, 873]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[910, 911]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouter.sol", "lines": [[240, 247]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "oracle-rotation-drops-feed-timestamp-watermarks",
+    "files": ["PletherOracle.sol", "OrderRouterAdmin.sol", "router/OrderLiquidationBatchLogic.sol", "PositionProtectionBook.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-98014, primary report #98014 (@TaiChi_Audit_Group) — https://reports.immunefi.com/plether/98014-sc-critical-oracle-rotation-resets-accepted-per-feed-watermarks",
+    "notes": "Oracle rotation drops per-feed timestamp watermarks, letting a regressed signed basket trigger a victim's stop-loss.",
+    "sites": [
+      {"file": "OrderRouterAdmin.sol", "lines": [[184, 204]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[518, 529]], "kind": "report-cited", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[776, 794], [874, 874], [892, 896]], "kind": "report-cited", "function": ""},
+      {"file": "PositionProtectionBook.sol", "lines": [[371, 379]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "open-vpi-rebate-no-lifetime-floor",
+    "files": ["libraries/CfdEnginePlanLib.sol", "HousePool.sol", "CfdEngineSettlementSidecar.sol", "libraries/CloseAccountingLib.sol", "libraries/HousePoolWaterfallAccountingLib.sol", "MarginClearinghouse.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-98035, primary report #98035 (@Omisanin0) — https://reports.immunefi.com/plether/98035-sc-critical-unclamped-open-rebate-after-a-depth-collapse-takes-the-remaining-junior-s-usdc",
+    "notes": "Open-time VPI rebate has no lifetime floor, so a depth collapse drains a remaining junior LP's principal.",
+    "sites": [
+      {"file": "libraries/CloseAccountingLib.sol", "lines": [[112, 118]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[333, 333], [473, 480], [973, 978]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[442, 444], [466, 470]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[604, 613], [835, 835], [913, 919]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolWaterfallAccountingLib.sol", "lines": [[167, 175]], "kind": "report-cited", "function": ""},
+      {"file": "MarginClearinghouse.sol", "lines": [[883, 907]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "junior-share-supply-overflow-freezes-redemptions",
+    "files": ["TrancheVault.sol", "libraries/HousePoolWaterfallAccountingLib.sol"],
+    "severity": "critical",
+    "win": "permanent-freezing-of-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-98172, primary report #98172 (@Ailenia) — https://reports.immunefi.com/plether/98172-sc-critical-unbounded-junior-share-amplification-reaches-terminal-supply-and-permanently-freezes-lp-funds",
+    "notes": "Coupon-drained Junior principal lets repeated deposits push share supply into the VIRTUAL_SHARES overflow band, freezing redemptions.",
+    "sites": [
+      {"file": "TrancheVault.sol", "lines": [[36, 36], [1385, 1390], [1403, 1410], [1611, 1617], [1853, 1867]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolWaterfallAccountingLib.sol", "lines": [[65, 91]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "assign-unassigned-assets-mints-junior-at-zero-mark",
+    "files": ["HousePool.sol", "TrancheVault.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-98209, primary report #98209 (@Mclovin) — https://reports.immunefi.com/plether/98209-sc-critical-assignunassignedassets-mints-junior-shares-at-zero-nav-while-the-old-shares-are-still-outstanding-so-one-receiver-takes-the-existing-junior-holders-recovery",
+    "notes": "assignUnassignedAssets mints new Junior shares to a single receiver at the current mark while Junior is marked at zero."
+  },
+  {
+    "id": "commit-screen-ignores-queued-same-side-increases",
+    "files": ["libraries/CfdEnginePlanLib.sol", "PletherOracle.sol", "OrderRouterExecutionSidecar.sol", "CfdEngine.sol", "OrderRouter.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-98854, primary report #98854 (@deltabear) — https://reports.immunefi.com/plether/98854-sc-critical-missing-pending-order-check-in-cfdengine-addmargin-lets-a-trader-rescue-an-increase-that-fails-its-initial-margin-check-at-its-pinned-price-leading-to-direct-theft-of-user-funds-from",
+    "notes": "Commit screen ignores queued same-side increases, so an addMargin rescue turns a failing order into a free price option.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[610, 614]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[82, 94], [431, 437]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[846, 853]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngine.sol", "lines": [[505, 515]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouter.sol", "lines": [[240, 247]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "liquidation-cleanup-cancels-price-pinned-open",
+    "files": ["router/OrderLiquidationHandler.sol", "PletherOracle.sol", "OrderRouter.sol", "libraries/CfdEnginePlanLib.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-98941, primary report #98941 (@deltabear) — https://reports.immunefi.com/plether/98941-sc-critical-liquidation-cleanup-refunds-a-pending-open-in-orderrouter-so-an-owner-cancels-its-own-pinned-open-for-free-and-takes-lp-funds",
+    "notes": "Liquidation cleanup of a thin same-side position cancels a price-pinned open, turning it into a free option against LPs.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[610, 614]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouter.sol", "lines": [[493, 500]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[1453, 1463]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderLiquidationHandler.sol", "lines": [[60, 72], [118, 120]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "junior-fee-accrual-overflow-blocks-epoch-settlement",
+    "files": ["HousePool.sol", "TrancheVault.sol"],
+    "severity": "critical",
+    "win": "permanent-freezing-of-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-99075, primary report #99075 (@Web3Vinay) — https://reports.immunefi.com/plether/99075-sc-critical-junior-maintenance-fee-overflows-accruedtotalsupply-once-junior-supply-is-near-2-256-so-every-settlelpepoch-reverts-forever-and-the-owner-cannot-turn-the-fee-off",
+    "notes": "Junior maintenance-fee accrual overflows a pumped Junior share supply and permanently blocks all LP epoch settlement.",
+    "sites": [
+      {"file": "TrancheVault.sol", "lines": [[40, 40], [319, 319], [387, 391], [437, 442]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[272, 297], [671, 671], [835, 835], [1713, 1718], [1815, 1815]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "execution-window-below-keeper-latency",
+    "files": ["OrderRouter.sol", "PletherOracle.sol", "router/OrderExecutionOrchestrator.sol", "OrderRouterAdmin.sol", "OrderLifecycleBook.sol", "OrderRouterExecutionSidecar.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-99136, primary report #99136 (@deltabear) — https://reports.immunefi.com/plether/99136-sc-critical-missing-minimum-execution-window-in-the-orderrouter-commit-check-turns-every-pinned-order-into-a-free-option-and-leads-to-direct-theft-of-lp-funds",
+    "notes": "Trader-set executionWindowSeconds below keeper latency lets the owner fill pinned orders only on favourable moves.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[87, 87], [610, 614]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderExecutionOrchestrator.sol", "lines": [[11, 11]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterAdmin.sol", "lines": [[338, 343]], "kind": "report-cited", "function": ""},
+      {"file": "OrderLifecycleBook.sol", "lines": [[287, 295]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouter.sol", "lines": [[240, 243], [303, 303], [336, 337]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[388, 394]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "queued-increase-voids-committed-close",
+    "files": ["libraries/CfdEnginePlanLib.sol", "router/OrderLiquidationBatchLogic.sol", "PletherOracle.sol", "OrderRouterExecutionSidecar.sol", "CfdEngineSettlementSidecar.sol", "OrderRouter.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-99280, primary report #99280 (@deltabear) — https://reports.immunefi.com/plether/99280-sc-critical-close-admission-in-orderliquidationbatchlogic-counts-the-account-s-pending-increases-so-an-owner-can-cancel-its-own-committed-close-after-the-pinned-price-prints-leading-to-direct-th",
+    "notes": "Queued increase in close admission lets a trader void its own committed close after the pinned price is published.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[610, 614]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[344, 354], [437, 446]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[100, 102], [357, 364], [825, 828]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[846, 853]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[255, 285]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouter.sol", "lines": [[240, 247]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "queued-open-fill-or-void-after-price-public",
+    "files": ["CfdEngine.sol", "libraries/CfdEnginePlanLib.sol", "router/OrderReservationAccounting.sol", "CfdEngineSettlementSidecar.sol", "OrderRouter.sol", "CfdEngineLens.sol", "CfdOrderPolicyEvaluatorBase.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-99536, primary report #99536 (@deltabear) — https://reports.immunefi.com/plether/99536-sc-critical-missing-pending-order-check-in-cfdengine-settletraderclaim-lets-an-owner-cancel-its-own-pinned-open-after-the-fill-price-is-public-leading-to-direct-theft-of-lp-funds",
+    "notes": "An account can let a queued open fill or void it after its pinned fill price becomes public."
+  },
+  {
+    "id": "committed-opens-add-no-lp-liability",
+    "files": ["TerminalNavBookV2.sol", "HousePool.sol", "PletherOracle.sol", "CfdEngine.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-99589, primary report #99589 (@andro) — https://reports.immunefi.com/plether/99589-sc-critical-pending-historical-open-lets-a-junior-lp-exit-before-its-already-fixed-trader-liability",
+    "notes": "Committed but unexecuted opens add no LP liability, so a Junior LP redeems ahead of a known-profitable fill.",
+    "sites": [
+      {"file": "TerminalNavBookV2.sol", "lines": [[222, 230]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[824, 888]], "kind": "report-cited", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[610, 628]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngine.sol", "lines": [[1286, 1303]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "zero-value-senior-head-defers-junior-exit",
+    "files": ["HousePool.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-99756, primary report #99756 (@unineko) — https://reports.immunefi.com/plether/99756-sc-critical-a-zero-value-senior-head-defers-a-junior-exit-while-admitting-a-new-junior-lp",
+    "notes": "Queued zero-value Senior head defers a fundable Junior exit into the frozen fee while a new Junior LP enters.",
+    "sites": [
+      {"file": "HousePool.sol", "lines": [[254, 254], [869, 876], [878, 879], [913, 919], [1026, 1026], [1147, 1155]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "pending-revenue-booked-gross-of-trader-payouts",
+    "files": ["HousePool.sol", "libraries/HousePoolReconcilePlanLib.sol", "libraries/HousePoolPendingPreviewLib.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-99855, primary report #99855 (@n0fr33w1f14u) — https://reports.immunefi.com/plether/99855-sc-critical-gross-pending-trading-revenue-is-never-netted-against-trader-payouts-letting-junior-lps-withdraw-quarantined-unassignedassets",
+    "notes": "Pending trading revenue is booked gross of trader payouts, letting Junior LPs withdraw the ownerless unassignedAssets reserve.",
+    "sites": [
+      {"file": "HousePool.sol", "lines": [[604, 613], [624, 651], [1787, 1792], [1829, 1834]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[68, 74]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[158, 188]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "partial-close-netting-strips-residual-margin",
+    "files": ["libraries/CfdEnginePlanLib.sol", "CfdEngineSettlementSidecar.sol", "PletherOracle.sol"],
+    "severity": "critical",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-100087, primary report #100087 (@Web3Vinay) — https://reports.immunefi.com/plether/100087-sc-critical-a-partial-close-of-a-claim-backed-position-releases-pledge-down-to-maintenance-1-atom-so-any-keeper-can-liquidate-the-residual-in-the-next-block",
+    "notes": "Partial close netted against a trader claim strips the residual to one atom above maintenance, liquidatable next block.",
+    "sites": [
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[326, 332]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[916, 921], [937, 937], [1456, 1463]], "kind": "report-cited", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[741, 742]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "hedged-pair-close-latches-degraded-mode",
+    "files": ["CfdEngine.sol", "HousePool.sol", "libraries/PositionRiskAccountingLib.sol", "TrancheVault.sol"],
+    "severity": "high",
+    "win": "temporary-freezing-of-funds-24-hours",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97590, primary report #97590 (@tchoupilou) — https://reports.immunefi.com/plether/97590-sc-high-fully-margined-hedged-pair-lets-any-trader-latch-degraded-mode-and-freeze-lp-deposits-and-trader-margin",
+    "notes": "Closing one leg of a zero-carry hedged pair latches degraded mode and freezes matured junior LP deposits.",
+    "sites": [
+      {"file": "CfdEngine.sol", "lines": [[658, 667], [1043, 1049], [1351, 1368]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/PositionRiskAccountingLib.sol", "lines": [[48, 53]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[832, 832], [1864, 1869]], "kind": "report-cited", "function": ""},
+      {"file": "TrancheVault.sol", "lines": [[851, 860]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "permissionless-protection-retry-consumes-latched-state",
+    "files": ["PositionProtectionBook.sol", "router/OrderLiquidationBatchLogic.sol", "interfaces/IPositionProtectionActions.sol", "router/OrderExecutionOrchestrator.sol", "OrderRecoverySidecar.sol"],
+    "severity": "high",
+    "win": "temporary-freezing-of-funds-24-hours",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97592, primary report #97592 (@go4ko) — https://reports.immunefi.com/plether/97592-sc-high-permissionless-atomic-protection-retries-prevent-owners-from-repairing-close-limits-and-freeze-position-margin-for-over-24-hours",
+    "notes": "Permissionless retryPositionProtectionClose consumes the Latched state before the owner can amend unexecutable close limits.",
+    "sites": [
+      {"file": "PositionProtectionBook.sol", "lines": [[315, 328], [382, 406], [412, 419], [662, 668]], "kind": "report-cited", "function": ""},
+      {"file": "interfaces/IPositionProtectionActions.sol", "lines": [[32, 37]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[313, 315], [657, 680]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderExecutionOrchestrator.sol", "lines": [[10, 14]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRecoverySidecar.sol", "lines": [[49, 64]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "junior-deposit-quote-overflow-halts-lp-settlement",
+    "files": ["HousePool.sol", "libraries/HousePoolWaterfallAccountingLib.sol", "TrancheVault.sol"],
+    "severity": "high",
+    "win": "temporary-freezing-of-funds-24-hours",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97628, primary report #97628 (@Tekmer) — https://reports.immunefi.com/plether/97628-sc-high-near-zero-junior-principal-lets-any-depositor-overflow-the-junior-deposit-quote-and-freeze-all-lp-epoch-settlement-including-senior-redemptions",
+    "notes": "Junior deposits at near-zero principal inflate share supply until the deposit quote overflows and halts LP settlement.",
+    "sites": [
+      {"file": "libraries/HousePoolWaterfallAccountingLib.sol", "lines": [[76, 76]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[494, 498], [854, 856], [881, 884], [903, 907], [917, 917], [1046, 1048]], "kind": "report-cited", "function": ""},
+      {"file": "TrancheVault.sol", "lines": [[1407, 1409]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "stale-recapitalization-residual-reverts-settle-epoch",
+    "files": ["HousePool.sol", "CfdEngine.sol"],
+    "severity": "high",
+    "win": "temporary-freezing-of-funds-24-hours",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97760, primary report #97760 (@Web3Vinay) — https://reports.immunefi.com/plether/97760-sc-high-a-leftover-pendingrecapitalizationassets-residual-reserves-lp-free-cash-and-makes-settlelpepoch-revert-every-time-so-lp-exits-stay-frozen-after-an-honest-recapitalization",
+    "notes": "Stale pendingRecapitalizationAssets residual zeroes LP free assets and makes every settleLpEpoch revert.",
+    "sites": [
+      {"file": "CfdEngine.sol", "lines": [[649, 651]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[571, 579], [842, 848], [1183, 1184], [1471, 1473], [1727, 1727], [1794, 1799], [1829, 1829]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "repeated-reconcile-overwrites-senior-high-water-mark",
+    "files": ["libraries/HousePoolPendingPreviewLib.sol", "HousePool.sol", "libraries/HousePoolReconcilePlanLib.sol"],
+    "severity": "high",
+    "win": "theft-of-unclaimed-yield",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97844, primary report #97844 (@TaiChi_Audit_Group) — https://reports.immunefi.com/plether/97844-sc-high-repeated-capped-recapitalization-erases-senior-s-recovery-watermark",
+    "notes": "Repeated reconcile after a partial recapitalization overwrites the senior high-water mark and diverts Senior recovery to Junior.",
+    "sites": [
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[103, 110], [111, 122]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[797, 821], [1562, 1598]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[68, 68]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "frozen-window-senior-exit-strands-fee-principal",
+    "files": ["HousePool.sol", "TrancheVault.sol", "libraries/HousePoolSeniorCapacityLib.sol"],
+    "severity": "high",
+    "win": "temporary-freezing-of-funds-24-hours",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97881, primary report #97881 (@deltabear) — https://reports.immunefi.com/plether/97881-sc-high-unredeemable-senior-seed-counted-by-the-junior-withdrawal-covenant-in-housepool-leads-to-temporary-freezing-of-funds-for-at-least-24-hours",
+    "notes": "Frozen-window Senior exit strands fee principal on the seed floor and pins Junior withdrawals through the covenant.",
+    "sites": [
+      {"file": "HousePool.sol", "lines": [[857, 857], [1147, 1155], [1209, 1216], [1737, 1754]], "kind": "report-cited", "function": ""},
+      {"file": "TrancheVault.sol", "lines": [[322, 324], [1630, 1636]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolSeniorCapacityLib.sol", "lines": [[87, 89]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "unbounded-close-vpi-charge-at-small-pool-depth",
+    "files": ["CfdMath.sol", "libraries/CloseAccountingLib.sol", "libraries/CfdEnginePlanLib.sol", "CfdEngineSettlementSidecar.sol", "CfdEngine.sol"],
+    "severity": "high",
+    "win": "temporary-freezing-of-funds-24-hours",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97903, primary report #97903 (@Nyko) — https://reports.immunefi.com/plether/97903-sc-high-close-vpi-is-unbounded-at-small-nonzero-net-pool-depth-a-healthy-close-or-keeper-triggered-stop-loss-loses-the-whole-account-balance-in-degraded-mode",
+    "notes": "Unbounded close VPI charge at small positive pool depth empties healthy minority- side accounts.",
+    "sites": [
+      {"file": "CfdMath.sol", "lines": [[96, 107], [134, 138]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CloseAccountingLib.sol", "lines": [[105, 111], [116, 118]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[1111, 1133]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[274, 276]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngine.sol", "lines": [[849, 850]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "recapitalization-lands-in-unassigned-assets",
+    "files": ["HousePool.sol", "libraries/HousePoolPendingPreviewLib.sol"],
+    "severity": "high",
+    "win": "permanent-freezing-of-unclaimed-yield",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97968, primary report #97968 (@tinnohofficial) — https://reports.immunefi.com/plether/97968-sc-high-incomplete-med-12-fix-after-partial-senior-impairment-later-lp-revenue-displaces-the-owner-s-recapitalization-into-unassignedassets",
+    "notes": "Owner recapitalization lands in the ownerless unassignedAssets bucket after Senior- gap-first reconciliation."
+  },
+  {
+    "id": "back-to-back-override-days-freeze-oracle",
+    "files": ["CfdEngine.sol", "CfdEngineAdmin.sol", "libraries/MarketCalendarLib.sol", "libraries/OracleFreshnessPolicyLib.sol", "PletherOracle.sol", "HousePool.sol", "CfdEngineSettlementSidecar.sol"],
+    "severity": "high",
+    "win": "temporary-freezing-of-funds-24-hours",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-98416, primary report #98416 (@Magnum) — https://reports.immunefi.com/plether/98416-sc-high-calendar-override-days-adjacent-to-the-weekend-exceed-fadmaxstaleness-frozen-closes-liquidations-lp-epoch-settlement-and-withdrawals-revert-for-3-24-h-temporary-freezing-of-funds",
+    "notes": "Back-to-back override days freeze the oracle past fadMaxStaleness, blocking closes, liquidations and LP settlement.",
+    "sites": [
+      {"file": "CfdEngine.sol", "lines": [[140, 140], [689, 706]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/MarketCalendarLib.sol", "lines": [[38, 53]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/OracleFreshnessPolicyLib.sol", "lines": [[49, 83]], "kind": "report-cited", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[729, 755]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[824, 833]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[278, 281]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineAdmin.sol", "lines": [[20, 20], [207, 216]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "extra-settlement-pass-shifts-junior-principal-to-senior",
+    "files": ["libraries/HousePoolWaterfallAccountingLib.sol", "HousePool.sol", "OrderRouter.sol", "router/OrderLiquidationBatchLogic.sol"],
+    "severity": "high",
+    "win": "theft-of-unclaimed-yield",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-99735, primary report #99735 (@ChaseTheLight) — https://reports.immunefi.com/plether/99735-sc-high-an-extra-permissionless-settlement-pass-lets-senior-exit-with-housepool-junior-principal",
+    "notes": "Extra permissionless settlement pass over a value round trip shifts Junior principal to impaired Senior.",
+    "sites": [
+      {"file": "libraries/HousePoolWaterfallAccountingLib.sol", "lines": [[98, 110], [147, 158], [172, 183]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[698, 700], [810, 815], [1584, 1584]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouter.sol", "lines": [[474, 484]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[549, 581]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "whole-day-calendar-override-misses-partial-day-closures",
+    "files": ["libraries/MarketCalendarLib.sol", "CfdEngine.sol", "PletherOracle.sol", "HousePool.sol", "CfdEngineSettlementSidecar.sol", "CfdEngineAdmin.sol"],
+    "severity": "medium",
+    "win": "temporary-freezing-of-funds-1-hour",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-97601, primary report #97601 (@xylz) — https://reports.immunefi.com/plether/97601-sc-medium-cfdengine-s-whole-utc-day-calendar-cannot-follow-pyth-s-december-24-and-31-fx-early-close-freezing-open-positions-funds-and-matured-lp-redemptions-for-about-7-hours",
+    "notes": "Whole-UTC-day calendar overrides cannot cover partial-day Pyth closures, stalling exits and LP redemptions."
+  },
+  {
+    "id": "batch-basket-reuse-newest-component-time-check",
+    "files": ["PletherOracle.sol", "OrderRouterExecutionSidecar.sol"],
+    "severity": "medium",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-97603, primary report #97603 (@Griffinf) — https://reports.immunefi.com/plether/97603-sc-medium-executeorderbatch-reverts-as-a-whole-whenever-pyth-component-publish-times-differ-because-batch-cache-reuse-checks-every-stored-feed-against-the-newest-component-time",
+    "notes": "Batch basket reuse checks every Pyth feed against the newest component time, reverting batches on ordinary payloads.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[262, 266], [624, 626]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[1019, 1027]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "open-admission-counts-winner-gain-as-pool-backing",
+    "files": ["libraries/CfdEnginePlanLib.sol", "CfdEngine.sol"],
+    "severity": "medium",
+    "win": "unable-to-operate-lack-of-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-97605, primary report #97605 (@Nescient) — https://reports.immunefi.com/plether/97605-sc-medium-open-admission-spends-cash-already-owed-to-open-winners-so-one-same-price-close-latches-degraded-mode-and-blocks-all-new-trading",
+    "notes": "Open admission counts an open winner's marked gain as pool backing, so one same-price close latches degraded mode.",
+    "sites": [
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[755, 772]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngine.sol", "lines": [[1364, 1367]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "self-liquidation-skips-frozen-close-spread",
+    "files": ["libraries/CfdEnginePlanLib.sol", "router/OrderLiquidationBatchLogic.sol", "router/OrderLiquidationHandler.sol", "CfdEngine.sol", "MarginClearinghouse.sol", "libraries/CloseAccountingLib.sol", "PletherOracle.sol"],
+    "severity": "medium",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-97649, primary report #97649 (@Magnum) — https://reports.immunefi.com/plether/97649-sc-medium-missing-keeper-account-check-plus-under-priced-liquidation-lets-a-trader-liquidate-their-own-position-as-a-fee-free-exit-bypassing-the-50-bps-frozen-close-spread-the-4-bps-execution-fe",
+    "notes": "Self-liquidation lets a liquidatable trader skip the frozen-close spread and execution fee and keep the keeper share."
+  },
+  {
+    "id": "close-vpi-rebate-netted-against-execution-fee",
+    "files": ["CfdEngineSettlementSidecar.sol", "libraries/CfdEnginePlanLib.sol"],
+    "severity": "medium",
+    "win": "griefing",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-97748, primary report #97748 (@vortez) — https://reports.immunefi.com/plether/97748-sc-medium-vpi-rebate-is-netted-against-the-protocol-execution-fee-on-skew-reducing-closes-so-the-treasury-loses-up-to-the-entire-close-fee-griefing-damage-to-the-protocol",
+    "notes": "Skew-reducing closes net the VPI rebate against the protocol execution fee instead of funding it from LP assets.",
+    "sites": [
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[498, 498]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[1041, 1073]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "mark-loss-truncates-quarantined-unassigned-assets",
+    "files": ["libraries/HousePoolReconcilePlanLib.sol", "libraries/HousePoolPendingPreviewLib.sol"],
+    "severity": "medium",
+    "win": "griefing",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-97848, primary report #97848 (@TaiChi_Audit_Group) — https://reports.immunefi.com/plether/97848-sc-medium-temporary-deficits-transfer-unassigned-assets-to-lps",
+    "notes": "Reversible mark-to-market loss truncates governance-quarantined unassignedAssets and routes their recovery to LP principal.",
+    "sites": [
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[73, 81]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[168, 187]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "liquidation-reserve-ratchets-on-opens",
+    "files": ["libraries/CfdEnginePlanLib.sol", "CfdEngineSettlementSidecar.sol"],
+    "severity": "medium",
+    "win": "griefing",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-98795, primary report #98795 (@farismaulana) — https://reports.immunefi.com/plether/98795-sc-medium-an-open-or-increase-never-lowers-the-liquidation-reserve-to-its-new-target-so-collateral-the-spec-defines-as-pnl-pledge-is-held-as-reserve-positions-are-liquidated-early-and-the-excess",
+    "notes": "Liquidation reserve ratchets up on opens and increases, trapping PnL pledge and causing early liquidations and misrouted funds.",
+    "sites": [
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[551, 555]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[480, 484]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "pledged-loss-at-zero-principal-reassigns-unassigned-assets",
+    "files": ["CfdEngineSettlementSidecar.sol", "HousePool.sol", "libraries/HousePoolReconcilePlanLib.sol"],
+    "severity": "medium",
+    "win": "griefing",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-98994, primary report #98994 (@thimthor) — https://reports.immunefi.com/plether/98994-sc-medium-collecting-a-marked-trader-loss-transfers-quarantined-assets-to-existing-lp-shares",
+    "notes": "Collecting a losing trader's pledged loss at zero tranche principal reassigns quarantined unassignedAssets to surviving LP shares.",
+    "sites": [
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[836, 843]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[646, 647]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[68, 74]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "frozen-oracle-liquidation-shifts-capped-mark",
+    "files": ["PletherOracle.sol", "CfdEngine.sol"],
+    "severity": "medium",
+    "win": "direct-theft-of-user-funds",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-99422, primary report #99422 (@nemveer) — https://reports.immunefi.com/plether/99422-sc-medium-med-10-fix-misses-frozen-liquidations-a-capped-short-can-be-liquidated-while-solvent",
+    "notes": "Frozen-oracle liquidation applies the SHORT-adverse shift to the capped stored mark, liquidating solvent SHORTs at freeze start.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[531, 543], [729, 729]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngine.sol", "lines": [[1475, 1476]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "post-recapitalization-settlement-strands-recapitalization",
+    "files": ["HousePool.sol", "libraries/HousePoolPendingPreviewLib.sol"],
+    "severity": "medium",
+    "win": "griefing",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-99501, primary report #99501 (@Cryptor) — https://reports.immunefi.com/plether/99501-sc-medium-a-temporary-favorable-mark-at-the-first-lp-settlement-after-a-recapitalization-strands-the-recapitalization-as-ownerless-value-and-leaves-senior-impaired",
+    "notes": "Favorable mark at the first post-recapitalization LP settlement strands the recapitalization in unassignedAssets and leaves Senior impaired.",
+    "sites": [
+      {"file": "HousePool.sol", "lines": [[1584, 1598]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[124, 136]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "withdrawn-free-settlement-waives-close-vpi-charge",
+    "files": ["MarginClearinghouse.sol"],
+    "severity": "medium",
+    "win": "griefing",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-99795, primary report #99795 (@Paludo0x) — https://reports.immunefi.com/plether/99795-sc-medium-a-pending-full-close-allows-margin-withdrawal-that-waives-vpi-charges-owed-to-the-pool",
+    "notes": "Withdrawing free settlement before a full close leaves its positive VPI charge uncollectible and waived."
+  },
+  {
+    "id": "head-only-erc7540-claim-views-return-zero",
+    "files": ["TrancheVault.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97600, primary report #97600 (@Griffinf) — https://reports.immunefi.com/plether/97600-sc-low-anyone-can-plant-a-zero-value-redeem-request-under-another-lp-s-name-so-the-victim-s-erc-7540-redeem-withdraw-maxredeem-and-maxwithdraw-all-report-zero-or-revert-over-a-fully-funded-claim",
+    "notes": "Head-only ERC-7540 claim views return zero for a funded redeem claim behind a planted queue head."
+  },
+  {
+    "id": "treasury-rotation-changes-execution-config-hash",
+    "files": ["OrderLifecycleBook.sol", "OrderRecoverySidecar.sol", "CfdTreasury.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97602, primary report #97602 (@Griffinf) — https://reports.immunefi.com/plether/97602-sc-low-a-scheduled-treasury-rotation-changes-the-execution-config-hash-with-no-transaction-so-every-pinned-pending-order-becomes-clearable-by-anyone-and-the-clearer-is-paid-each-victim-s-open-bo",
+    "notes": "A scheduled treasury rotation changes the execution config hash, letting a third party clear config-pinned orders for their bounties."
+  },
+  {
+    "id": "renounce-ownership-latches-degraded-mode",
+    "files": ["CfdEngine.sol", "MarginClearinghouse.sol", "HousePool.sol", "OrderRouterAdmin.sol", "EmergencyPauseCoordinator.sol", "CfdTreasury.sol", "CfdEngineAdmin.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97610, primary report #97610 (@Web3Vinay) — https://reports.immunefi.com/plether/97610-sc-low-low-59-fix-is-incomplete-cfdengine-and-cfdengineadmin-still-allow-renounceownership-which-makes-degraded-mode-permanent",
+    "notes": "CfdEngine keeps the default renounceOwnership(), so a renounced owner leaves degraded mode permanently latched."
+  },
+  {
+    "id": "protection-order-creation-reverts-after-fill",
+    "files": ["PositionProtectionBook.sol", "PletherOracle.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97622, primary report #97622 (@jack0x0000001) — https://reports.immunefi.com/plether/97622-sc-low-positionprotectionbook-stale-accepted-basket-check-after-order-fills-makes-stop-loss-creation-revert",
+    "notes": "Take-profit and stop-loss creation reverts after any order fill because the accepted basket lags the Engine mark.",
+    "sites": [
+      {"file": "PositionProtectionBook.sol", "lines": [[880, 894]], "kind": "report-cited", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[892, 896]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "post-wipe-recapitalization-resets-senior-high-water-mark",
+    "files": ["libraries/HousePoolPendingPreviewLib.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97715, primary report #97715 (@Furk_jr) — https://reports.immunefi.com/plether/97715-sc-low-recap-after-a-full-tranche-wipe-resets-the-senior-high-water-mark-diverting-senior-restoration-value-to-wiped-junior",
+    "notes": "Post-wipe recapitalization resets the Senior high-water mark and diverts later recovery to wiped Junior shares.",
+    "sites": [
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[118, 122]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "binding-order-cancelled-by-withdrawing-free-settlement",
+    "files": ["libraries/CfdEnginePlanLib.sol", "CfdEngineSettlementSidecar.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97733, primary report #97733 (@xylz) — https://reports.immunefi.com/plether/97733-sc-low-committed-minority-side-increases-can-be-cancelled-after-the-fill-print-for-0-20-usdg-cfdengine-funds-vpi-reserve-from-free-settlement-withdrawable-from-marginclearinghouse",
+    "notes": "Binding order can be cancelled after its fill print by withdrawing the free settlement it depends on.",
+    "sites": [
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[564, 577]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[283, 304]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "commit-carry-escapes-increase-order-limits",
+    "files": ["router/OrderReservationAccounting.sol", "CfdOrderPolicyEvaluator.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97833, primary report #97833 (@c0mpos3r) — https://reports.immunefi.com/plether/97833-sc-low-increase-commits-collect-carry-outside-pinned-limits-contract-fails-to-deliver-promised-returns-but-doesn-t-lose-value",
+    "notes": "Carry realized at an increase order's commit escapes its pinned gross-debit and action-charge limits.",
+    "sites": [
+      {"file": "router/OrderReservationAccounting.sol", "lines": [[120, 128]], "kind": "report-cited", "function": ""},
+      {"file": "CfdOrderPolicyEvaluator.sol", "lines": [[65, 67]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "liquidation-batch-stops-at-keeper-with-open-position",
+    "files": ["router/OrderLiquidationBatchLogic.sol", "CfdEngine.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97836, primary report #97836 (@Nyko) — https://reports.immunefi.com/plether/97836-sc-low-executeliquidationbatch-stops-at-index-0-on-every-call-when-the-calling-keeper-holds-a-position-because-the-per-item-gas-budget-omits-the-keeper-s-curve-sync-and-carry-realization",
+    "notes": "executeLiquidationBatch stops at index 0 for keepers that hold an open position.",
+    "sites": [
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[761, 766]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngine.sol", "lines": [[1331, 1338]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "execution-shifts-capped-basket-price",
+    "files": ["PletherOracle.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97893, primary report #97893 (@jacku705) — https://reports.immunefi.com/plether/97893-sc-low-order-execution-applies-the-adverse-confidence-shift-to-the-already-cap-clamped-price-execution-liquidation-parity-break",
+    "notes": "Order execution shifts the already-capped basket price, diverging from the shift- then-cap liquidation path.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[341, 342], [557, 558]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "self-triggered-protection-collects-carry-outside-ceilings",
+    "files": ["CfdEngine.sol", "router/OrderLiquidationBatchLogic.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-97971, primary report #97971 (@tinnohofficial) — https://reports.immunefi.com/plether/97971-sc-low-self-triggered-position-protection-collects-accrued-carry-outside-the-trader-s-retained-close-limits-and-the-close-s-authenticated-receipt",
+    "notes": "Self-triggering a take-profit or stop-loss collects accrued carry outside the retained close ceilings and receipt.",
+    "sites": [
+      {"file": "CfdEngine.sol", "lines": [[483, 488]], "kind": "report-cited", "function": ""},
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[611, 620]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "epoch-settlement-turns-losing-open-into-refunded-rejection",
+    "files": ["HousePool.sol", "OrderRouterExecutionSidecar.sol", "OrderRouter.sol", "libraries/CfdEnginePlanLib.sol", "router/OrderLiquidationBatchLogic.sol", "libraries/HousePoolAccountingLib.sol", "PletherOracle.sol", "CfdTypes.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-98039, primary report #98039 (@abarbatei) — https://reports.immunefi.com/plether/98039-sc-low-committed-open-orders-can-be-cancelled-at-no-cost-after-their-fill-price-is-known-because-any-caller-can-shrink-housepool-depth-through-orderrouter-settlelpepoch-incomplete-fix-of-sc-m4-c",
+    "notes": "LP epoch settlement before execution turns a losing committed open into a refunded SOLVENCY_EXCEEDED rejection."
+  },
+  {
+    "id": "open-preflight-ignores-own-queued-orders",
+    "files": ["router/OrderLiquidationBatchLogic.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-98170, primary report #98170 (@d4rkp3n) — https://reports.immunefi.com/plether/98170-sc-low-commit-time-open-preflight-ignores-the-account-s-own-queued-opens-causing-false-rejections-of-valid-increases-and-false-acceptances-that-forfeit-the-execution-bounty",
+    "notes": "Commit-time open preflight checks increases against the live position, ignoring the account's own queued orders.",
+    "sites": [
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[423, 432]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "close-bounds-checked-before-commitment-carry",
+    "files": ["CfdOrderPolicyEvaluator.sol", "CfdOrderPolicyEvaluatorBase.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-98200, primary report #98200 (@Lester) — https://reports.immunefi.com/plether/98200-sc-low-assesscommittedorder-enforces-close-bounds-in-two-passes-commitment-carry-only-in-the-second-the-public-view-and-the-authenticated-receipt-report-a-non-canonical-constraint-and-an-underst",
+    "notes": "Close-order bounds are checked before commitment carry is included, so failure evidence misreports the constraint and actual.",
+    "sites": [
+      {"file": "CfdOrderPolicyEvaluator.sol", "lines": [[64, 67]], "kind": "report-cited", "function": ""},
+      {"file": "CfdOrderPolicyEvaluatorBase.sol", "lines": [[489, 516]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "withdrawal-health-check-ignores-frozen-window-liquidatability",
+    "files": ["PletherOracle.sol", "CfdEngineSettlementSidecar.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-98575, primary report #98575 (@Web3Vinay) — https://reports.immunefi.com/plether/98575-sc-low-withdraw-guard-checks-health-at-the-neutral-cached-mark-but-frozen-window-liquidation-applies-a-side-adverse-shift-to-the-same-mark-a-withdrawal-approved-position-is-liquidatable-in-the-s",
+    "notes": "Withdrawal health check approves positions that are liquidatable in the same block during frozen oracle windows.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[741, 742]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[381, 385]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "withheld-execution-fee-unattributed-in-pool-custody",
+    "files": ["CfdEngineSettlementSidecar.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-98727, primary report #98727 (@Matgothmog) — https://reports.immunefi.com/plether/98727-sc-low-collected-execution-fee-is-reported-fully-recovered-but-its-treasury-delivery-is-cash-capped-the-residual-is-credited-to-no-party-and-survives-the-netting-fix-a-profit-close-at-low-pool-c",
+    "notes": "Execution fee withheld on a profit close stays unattributed in pool custody when free pool cash is short.",
+    "sites": [
+      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[615, 616], [918, 923]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "open-admission-ignores-adverse-confidence-shift",
+    "files": ["router/OrderLiquidationBatchLogic.sol", "PletherOracle.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-98762, primary report #98762 (@redbaron) — https://reports.immunefi.com/plether/98762-sc-low-commit-time-open-admission-uses-the-unshifted-mark-so-admitted-opens-fail-at-an-unchanged-price-and-forfeit-their-bounty",
+    "notes": "Commit-time open admission ignores the adverse confidence shift, so admitted opens fail and forfeit their bounty.",
+    "sites": [
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[412, 432]], "kind": "report-cited", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[905, 922]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "dust-senior-redemption-over-reduces-high-water-mark",
+    "files": ["libraries/HousePoolWaterfallAccountingLib.sol", "libraries/HousePoolRedemptionMathLib.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-98961, primary report #98961 (@Nyko) — https://reports.immunefi.com/plether/98961-sc-low-senior-redemption-at-a-few-atoms-of-senior-principal-removes-more-high-water-mark-than-the-redeemed-share-an-exit-of-half-the-shares-cancels-2-3-of-the-recovery-protection-99-903-usdg-bey",
+    "notes": "Dust-principal Senior redemption removes more of the high-water mark than the share of tokens redeemed.",
+    "sites": [
+      {"file": "libraries/HousePoolWaterfallAccountingLib.sol", "lines": [[119, 119]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/HousePoolRedemptionMathLib.sol", "lines": [[45, 46]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "zero-gross-debit-bound-makes-close-cancellable",
+    "files": ["OrderLifecycleBook.sol", "OrderRouterExecutionSidecar.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-99392, primary report #99392 (@godwinudo) — https://reports.immunefi.com/plether/99392-sc-low-trader-controlled-execution-bounds-let-a-trader-cancel-a-binding-order-after-its-fill-price-is-known-turning-queued-closes-into-a-zero-cost-free-option-paid-for-by-lps",
+    "notes": "Zero gross-debit bound makes a binding close cancellable after its fill price becomes public.",
+    "sites": [
+      {"file": "OrderLifecycleBook.sol", "lines": [[335, 341]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[879, 892]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "assign-unassigned-assets-credits-junior-while-senior-impaired",
+    "files": ["libraries/HousePoolTrancheGateLib.sol", "HousePool.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-99470, primary report #99470 (@Web3Vinay) — https://reports.immunefi.com/plether/99470-sc-low-assignunassignedassets-false-has-no-senior-impairment-gate-so-a-routine-owner-call-lets-junior-capital-in-and-out-while-senior-is-still-below-its-high-water-mark",
+    "notes": "assignUnassignedAssets credits junior principal while the senior tranche is below its high-water mark.",
+    "sites": [
+      {"file": "libraries/HousePoolTrancheGateLib.sol", "lines": [[36, 38]], "kind": "report-cited", "function": ""},
+      {"file": "HousePool.sol", "lines": [[698, 700]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "close-commitment-router-engine-projection-mismatch",
+    "files": ["router/OrderLiquidationBatchLogic.sol", "libraries/CloseCommitmentLib.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-99551, primary report #99551 (@Valisthea) — https://reports.immunefi.com/plether/99551-sc-low-close-orders-admitted-against-the-queued-position-projection-are-re-checked-by-the-engine-against-the-live-position-so-a-trader-cannot-queue-its-full-exit-behind-its-own-pending-partial-c",
+    "notes": "Close commitment validates against the queued projection in the Router but the live position in the Engine.",
+    "sites": [
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[351, 354]], "kind": "report-cited", "function": ""},
+      {"file": "libraries/CloseCommitmentLib.sol", "lines": [[36, 51]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "post-freeze-execution-settles-at-pre-commit-mark",
+    "files": ["PletherOracle.sol", "OrderRouterExecutionSidecar.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-99602, primary report #99602 (@Web3Vinay) — https://reports.immunefi.com/plether/99602-sc-low-a-close-committed-while-the-oracle-is-live-loses-its-mev-boundary-if-executed-after-the-freeze-and-settles-at-a-mark-published-before-its-own-committime",
+    "notes": "An order committed live and executed after the oracle freeze settles at a mark older than its commit.",
+    "sites": [
+      {"file": "PletherOracle.sol", "lines": [[733, 734]], "kind": "report-cited", "function": ""},
+      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[447, 452]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "unfillable-close-lets-dust-partial-bypass-min-notional",
+    "files": ["router/OrderLiquidationBatchLogic.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-99663, primary report #99663 (@manvi) — https://reports.immunefi.com/plether/99663-sc-low-incomplete-low-44-fix-allows-a-dust-partial-close-to-bypass-the-configured-minimum-after-an-earlier-queued-close-fails",
+    "notes": "Queued unfillable close lets a dust partial close bypass the minOpenNotionalAssets floor.",
+    "sites": [
+      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[359, 364], [384, 391]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "protection-on-open-goes-live-already-triggered",
+    "files": ["PositionProtectionBook.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-99931, primary report #99931 (@Web3Vinay) — https://reports.immunefi.com/plether/99931-sc-low-attached-tp-sl-is-armed-at-parent-fill-without-re-checking-trigger-prices-so-a-leg-already-crossed-at-fill-lets-any-keeper-force-close-the-fresh-position-one-block-later",
+    "notes": "Protection attached to an open order goes live already triggered when the fill gaps past a trigger.",
+    "sites": [
+      {"file": "PositionProtectionBook.sol", "lines": [[229, 230], [596, 604]], "kind": "report-cited", "function": ""}
+    ]
+  },
+  {
+    "id": "partial-close-capped-rebate-erases-carry-debt",
+    "files": ["libraries/CfdEnginePlanLib.sol", "CfdEngine.sol"],
+    "severity": "low",
+    "win": "contract-fails-to-deliver-promised-returns",
+    "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-LOW-99933, primary report #99933 (@nemveer) — https://reports.immunefi.com/plether/99933-sc-low-partial-close-erases-unpaid-carry-when-a-vpi-rebate-is-cash-capped",
+    "notes": "Partial close with a cash-capped VPI rebate erases carry debt that accrued after commitment.",
+    "sites": [
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[1041, 1044]], "kind": "report-cited", "function": ""},
+      {"file": "CfdEngine.sol", "lines": [[1313, 1318]], "kind": "report-cited", "function": ""}
+    ]
+  }
+]
