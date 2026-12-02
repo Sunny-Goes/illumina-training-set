@@ -51,6 +51,11 @@ It exits 2 if the canary has no bug carrying both `fix` and `reference_poc`.
   `reference/<bug>/foundry.toml`; every bug in a canary must therefore share the same toolchain
   and dependency pins.
 - Only top-level `*.sol` files of `reference/<bug>/` are copied into `test/` (no subdirectories).
+- The lab replays `forge test --match-contract PocTest`, so the reference test contract **must be
+  named `PocTest`**. Any other name runs zero tests, forge exits 0, and both legs read as a win
+  (`not-specific`).
+- `STRIP` must match `target_subdir` depth: `packages/contracts` → 3 (default), plether's
+  `packages` → `STRIP=2`.
 - Any verdict other than `confirmed` — including a lab crash or unparsable output — prints
   `FAILED (verdict: …)`. An empty verdict means the lab CLI itself failed; rerun the
   `$LAB_CMD counterfactual <workspace> --patch … --strip 3 --target-dir lib/target` line by hand.
@@ -119,11 +124,12 @@ Consequences:
 - `fix` + `reference_poc` → certified by CI.
 - neither → recorded-but-unverifiable; allowed, must be flagged in the README
   (the `honk/*` entries other than `precompile-success-unchecked` are in this state).
-- A canary may be an **uncertified inventory**: all rows in the "neither" state, README sections
-  4–7 saying so explicitly (`canaries/plether/perps-v2` — 63 findings, plus judge-side extras
-  `insights.json` and `reports/`, and `sites` with `kind: "report-cited"` taken from report
-  citations rather than a fix diff). Such a canary is not added to the CI list; promoting a bug
-  means adding its patch + reference PoC and deriving proper preimage `sites`.
+- A canary may be mostly **inventory**: `canaries/plether/perps-v2` records 63 findings, of which
+  only those with a patch + reference PoC are certified. It also carries judge-side extras
+  (`insights.json`, `reports/`), and its uncertified rows have `sites` with
+  `kind: "report-cited"` taken from report citations rather than a fix diff. Promoting a bug
+  means adding its patch + reference PoC and replacing those with preimage `sites`. Its
+  `bugs.json` is hand-formatted (one site per line): edit rows textually, do not re-dump it.
 - `sites` come from the fix diff's preimage hunks (1-based `[start, end]` in the *pre-fix* code);
   `kind: "context"` when the fix only adds lines.
 

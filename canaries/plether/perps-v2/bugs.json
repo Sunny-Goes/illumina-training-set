@@ -239,10 +239,11 @@
     "win": "direct-theft-of-user-funds",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-100087, primary report #100087 (@Web3Vinay) — https://reports.immunefi.com/plether/100087-sc-critical-a-partial-close-of-a-claim-backed-position-releases-pledge-down-to-maintenance-1-atom-so-any-keeper-can-liquidate-the-residual-in-the-next-block",
     "notes": "Partial close netted against a trader claim strips the residual to one atom above maintenance, liquidatable next block.",
+    "fix": "fixes/partial-close-netting-strips-residual-margin.patch",
+    "reference_poc": "reference/partial-close-netting-strips-residual-margin",
     "sites": [
-      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[326, 332]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[916, 921], [937, 937], [1456, 1463]], "kind": "report-cited", "function": ""},
-      {"file": "PletherOracle.sol", "lines": [[741, 742]], "kind": "report-cited", "function": ""}
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[1087, 1090]], "kind": "modified", "function": "_postCloseHealthy"},
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[1166, 1166]], "kind": "modified", "function": "_limitCloseReleaseByHealth"}
     ]
   },
   {

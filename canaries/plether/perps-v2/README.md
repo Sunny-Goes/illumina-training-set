@@ -1,8 +1,8 @@
 # plether / perps-v2
 
-Historical canary from the Plether Perps v2 Immunefi audit competition. **Status: uncertified
-inventory** — the 63 deduplicated findings are recorded, but no bug carries a fix patch or a
-reference PoC yet, so nothing here is counterfactually attributable or certified.
+Historical canary from the Plether Perps v2 Immunefi audit competition. **Status: 1 of 63
+findings certified** (`partial-close-netting-strips-residual-margin`, critical). The other 62 are
+recorded without a fix patch or reference PoC, so they are not counterfactually attributable.
 
 ## 1. Sources
 
@@ -20,9 +20,10 @@ reference PoC yet, so nothing here is counterfactually attributable or certified
 
 ## 2. Snapshot correspondence
 
-The snapshot SHA `a82d4fef…` exists in the upstream repo under the same SHA (checked through the
-GitHub API), so the competition repo is not a squashed copy. The blob-for-blob check from
-AUTHORING §1 was not run.
+Exact, checked 2026-12-02. The competition repo's HEAD is the upstream commit itself
+(`a82d4fef…`, same SHA, same root tree `d88b5f9f…`), so it is not a squashed copy. The AUTHORING §1
+blob-for-blob loop over `packages/perps/src` (131 files) reports zero differences. `<CORR>` =
+`a82d4fefb02768e5b3bddcc97dee371eee24fea8`.
 
 ## 3. Inventory + dedup
 
@@ -60,7 +61,8 @@ How each `bugs.json` field was derived:
   description cites none (10 findings), the in-scope files cited at least twice on the primary
   submission's page. Paths are relative to `packages/perps/src`. Derived mechanically, not
   reviewed: they include context files as well as the root cause.
-- `sites` — `File.sol#Lx-Ly` citations from the report's description (53 findings, 240 ranges,
+- `sites` — for certified bugs, the fix patch's preimage hunks (AUTHORING §5). For the rest:
+  `File.sol#Lx-Ly` citations from the report's description (53 findings, 240 ranges,
   all within the files' length at the snapshot), `kind: "report-cited"`. These are cited lines,
   not fix-preimage hunks as AUTHORING §5 defines; `function` is empty.
 - `source` — finding id, primary report id, researcher handle, submission URL.
@@ -184,8 +186,18 @@ Things that follow from this:
 
 ## 5. Shortlist
 
-None yet. AUTHORING asks for 3–5 function-isolated high/critical bugs per canary; this entry
-records all 63.
+Worked one bug at a time, starting from criticals whose upstream fix is a single commit.
+
+| bug | severity | impact | fix source | track |
+|---|---|---|---|---|
+| `partial-close-netting-strips-residual-margin` (#100087) | critical | direct theft of user funds | `b1693a4` (PR #147), whole `src` diff, one file | historical |
+
+Workspace layout: `target_subdir` is `packages` (perps imports the sibling `shared` package), so
+patches apply with `-p2` into `lib/target` — certify with `STRIP=2`.
+
+Candidates looked at and deferred: `zero-value-senior-head-defers-junior-exit` (#99756) — its
+submitted test forks the deployed Arbitrum Sepolia release, so it needs a local rewrite before it
+can be replayed against a patch.
 
 ## 6. Dropped candidates
 
@@ -193,6 +205,15 @@ None.
 
 ## 7. Certification results
 
-None. Reference PoC material exists: the primary submission of 62 of the 63 findings contains a
-forge test (all but low `withheld-execution-fee-unattributed-in-pool-custody`, #98727). None
-has been extracted, ported or run.
+`STRIP=2 ci/certify.sh canaries/plether/perps-v2`, full reconstruction, lab at `57b56f3`,
+2026-12-02:
+
+| patch \ PoC | partial-close-netting-strips-residual-margin |
+|---|---|
+| partial-close-netting-strips-residual-margin | `confirmed` |
+
+One certified bug, so there is no off-diagonal to check yet.
+
+Reference PoC material for the rest: the primary submission of 62 of the 63 findings contains a
+forge test (all but low `withheld-execution-fee-unattributed-in-pool-custody`, #98727). Some of
+them are fork tests against the deployed testnet release and need porting.
