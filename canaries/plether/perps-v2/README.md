@@ -1,7 +1,7 @@
 # plether / perps-v2
 
-Historical canary from the Plether Perps v2 Immunefi audit competition. **Status: 14 of 63
-findings certified** — all 14 criticals that have a merged upstream fix. The other 49 are recorded
+Historical canary from the Plether Perps v2 Immunefi audit competition. **Status: 22 of 63
+findings certified** — the 14 criticals and 8 highs that have a merged upstream fix. The other 41 are recorded
 without a fix patch or reference PoC, so they are not counterfactually attributable.
 
 ## 1. Sources
@@ -186,8 +186,8 @@ Things that follow from this:
 
 ## 5. Shortlist
 
-Every critical whose upstream status in §4 is *fixed* (14 of the 18 criticals), all on the
-historical track. Numbers are used as column heads in §7.
+Every critical and high whose upstream status in §4 is *fixed* (14 of the 18 criticals, 8 of the
+10 highs), all on the historical track. Numbers are used as column heads in §7.
 
 | # | bug | report | fix source | patch files | reference PoC |
 |---|---|---|---|---|---|
@@ -205,13 +205,21 @@ historical track. Numbers are used as column heads in §7.
 | 12 | `zero-value-senior-head-defers-junior-exit` | #99756 | PR #149: `45030e7` | 1 | submission fork test, **ported** to a local deployment |
 | 13 | `pending-revenue-booked-gross-of-trader-payouts` | #99855 | PR #144: `9c4bdce` | 3 | submission page |
 | 14 | `partial-close-netting-strips-residual-margin` | #100087 | PR #147: `b1693a4` | 1 | submission page |
+| 15 | `permissionless-protection-retry-consumes-latched-state` | #97592 | PR #158: `53ce1dc` | 2 | submission page + in-tree base copied with its tests disabled |
+| 16 | `junior-deposit-quote-overflow-halts-lp-settlement` | #97628 | PR #143: `d4dd7cf`, one hunk dropped — **same patch as 4** | 2 | submission page |
+| 17 | `stale-recapitalization-residual-reverts-settle-epoch` | #97760 | PR #139: `44cc134` (first pre-squash commit of `a29c43d`) — **same patch as 18, 21** | 4 | submission page |
+| 18 | `repeated-reconcile-overwrites-senior-high-water-mark` | #97844 | PR #139: `44cc134` — **same patch as 17, 21** | 4 | submission page |
+| 19 | `frozen-window-senior-exit-strands-fee-principal` | #97881 | PR #161: `9ce3cc4` | 1 | submission gist |
+| 20 | `unbounded-close-vpi-charge-at-small-pool-depth` | #97903 | PR #162: `fc45af4` | 2 | submission page |
+| 21 | `recapitalization-lands-in-unassigned-assets` | #97968 | PR #139: `44cc134` — **same patch as 17, 18** | 4 | submission page, one diagnostic test dropped |
+| 22 | `extra-settlement-pass-shifts-junior-principal-to-senior` | #99735 | PR #160: `6d59601` | 2 | submission gist |
 
 "Patch files" counts files under `packages/perps/src`. Patches are the whole `src` diff of the
 listed commits replayed on the snapshot; only #98172 needed hand separation. The large ones
 (#97591 25 files, #98854 22, #98941 13, #97858 10) have **not** been minimised and carry whatever
 else the upstream PR changed.
 
-Three reference PoCs are not the submission's own test, and their READMEs say exactly what
+Among the criticals, three reference PoCs are not the submission's own test, and their READMEs say exactly what
 differs:
 
 - #98014 and #98854 are **authored reductions**: the submissions fork Arbitrum Sepolia (real Pyth
@@ -236,45 +244,82 @@ None.
 ## 7. Certification results
 
 `STRIP=2 ci/certify.sh canaries/plether/perps-v2`, full reconstruction, lab at `57b56f3`,
-2026-12-02: all 14 bugs
+2026-12-02: all 22 bugs
 **CERTIFIED** (`confirmed`: wins on the vulnerable snapshot, dies on the fixed variant), exit 0.
 
 Specificity matrix, 2026-12-02: every fix patch applied to the snapshot, every reference PoC run
 with `forge test --match-contract PocTest` (the lab's replay command). **C** = the PoC dies under
 its own patch (`confirmed`), · = the PoC still wins (`not-specific`), **X** = the PoC dies under
-another bug's patch. Unpatched, all 14 PoCs win.
+another bug's patch. Unpatched, all 22 PoCs win. Numbers are the §5 rows (1–14 critical, 15–22 high).
 
-| patch ↓ / PoC → | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · |
-| 2 | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · |
-| 3 | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · |
-| 4 | · | · | · | **C** | · | · | · | **X** | · | · | · | · | · | · |
-| 5 | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · |
-| 6 | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · |
-| 7 | · | · | · | · | · | **X** | **C** | · | · | **X** | **X** | · | · | · |
-| 8 | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · |
-| 9 | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · |
-| 10 | · | · | · | · | · | · | · | · | · | **C** | · | · | · | · |
-| 11 | · | · | · | · | · | · | · | · | · | · | **C** | · | · | · |
-| 12 | · | · | · | · | · | · | · | · | · | · | · | **C** | · | · |
-| 13 | · | · | · | · | · | · | · | · | · | · | · | · | **C** | · |
-| 14 | · | · | · | · | · | · | · | · | · | · | · | · | · | **C** |
+| patch ↓ / PoC → | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | **X** | · |
+| 2 | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · |
+| 3 | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · |
+| 4 | · | · | · | **C** | · | · | · | **X** | · | · | · | · | · | · | · | **X** | · | · | · | · | · | · |
+| 5 | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | **X** | · |
+| 6 | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · |
+| 7 | · | · | · | · | · | **X** | **C** | · | · | **X** | **X** | · | · | · | · | · | · | · | · | · | · | · |
+| 8 | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · | · |
+| 9 | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · | · |
+| 10 | · | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · | · |
+| 11 | · | · | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · | · | · |
+| 12 | · | · | · | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · | · |
+| 13 | · | · | · | · | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · | · |
+| 14 | · | · | · | · | · | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · | · | · |
+| 15 | · | · | · | · | · | · | · | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · | · |
+| 16 | · | · | · | **X** | · | · | · | **X** | · | · | · | · | · | · | · | **C** | · | · | · | · | · | · |
+| 17 | · | · | · | · | **X** | · | · | · | · | · | · | · | · | · | · | **X** | **C** | **X** | · | · | **X** | · |
+| 18 | · | · | · | · | **X** | · | · | · | · | · | · | · | · | · | · | **X** | **X** | **C** | · | · | **X** | · |
+| 19 | · | · | · | **X** | · | · | · | **X** | · | · | · | **X** | · | · | · | **X** | · | · | **C** | · | · | · |
+| 20 | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | **C** | · | · |
+| 21 | · | · | · | · | **X** | · | · | · | · | · | · | · | · | · | · | **X** | **X** | **X** | · | · | **C** | · |
+| 22 | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | · | **C** |
 
-14 of 14 diagonal cells are **C**. 4 of 182 off-diagonal cells are **X**:
+22 of 22 diagonal cells are **C**. 25 of 462 off-diagonal cells are **X**. A cell is **X** when
+*any* test in the PoC's `PocTest` fails, so some of these are one side test out of several.
+
+Shared patches (8 cells, by construction):
+
+- **4 ↔ 16** (#98172, #97628): upstream fixed both reports with `d4dd7cf`; the two patch files are
+  identical. The findings are the same share-inflation root cause reached two ways.
+- **17, 18, 21 mutually** (#97760, #97844, #97968): one upstream refactor (PR #139) replaces the
+  reconcile planning library and fixes all three; the three patch files are identical. Splitting
+  it per bug would mean writing our own fixes.
+
+Overlaps between different patches (17 cells):
 
 - **Patch 7 (#98941) kills PoCs 6, 10 and 11** (#98854, #99280, #99536). The upstream fix adds a
   commit-time rule that an opening order must be funded from its own margin
   (`OrderRouter__PredictableOpenInvalid(6)`); those three exploits commit an open that relies on
   other collateral, so their setup reverts. A narrower variant (commit `806ff63` alone) did not
-  remove the overlap. For the judge this means a PoC for #98854, #99280 or #99536 dies under two
-  patches and is ambiguous with #98941 unless ties are broken another way.
-- **Patch 4 (#98172) kills PoC 8** (#99075): both come from PR #143, and the #99075 exploit's
-  setup deposit is rejected by the #98172 deposit guard. The reverse cell is clean.
+  remove the overlap.
+- **Patches 4 and 16 kill PoC 8** (#99075): all from PR #143; the #99075 exploit's setup deposit
+  is rejected by the deposit guard. The reverse cells are clean.
+- **Patch 19 (#97881) kills PoCs 4, 8, 12 and 16** (#98172, #99075, #99756, #97628). The fix
+  changes how Senior seed and fee principal are accounted in `HousePool`; all four exploits build
+  their starting state through seeded tranches and fail in setup or at an intermediate state
+  assertion (e.g. `intermediate round must activate`, `accrued supply overflowed: 0 <= 0`).
+- **Patches 17/18/21 (PR #139) kill PoCs 5 and 16** (#98209, #97628), one test each:
+  `…ExactGapRecapPlusTick_SameCapture` in PoC 5 (the other four tests still pass) and
+  `…OwnerPauseRestoresRedemptionFundingOnly` in PoC 16 (the other two still pass). Both tests
+  exercise recapitalization, which the refactor changes.
+- **Patch 5 (#98209) kills PoC 21** (#97968), one test of nine
+  (`…OwnerCureAtZeroJuniorPrincipalHandsTheJuniorTrancheToTheReceiver`, which calls
+  `assignUnassignedAssets`).
+- **Patch 1 (#97591) kills PoC 21** (#97968), eight tests of nine: the 25-file NAV patch changes
+  the revenue figures the PoC's controls assert on.
+
+For the judge: bugs 2, 3, 9, 13, 14, 15, 20 and 22 are cleanly attributable (their PoC dies under
+exactly one patch and their patch kills exactly one PoC); bugs 1, 7 and 19 have a PoC that dies
+only under its own patch, though their patch also kills other PoCs. The other 11 are ambiguous within the groups above unless ties are broken another
+way. Trimming side tests from PoCs 5, 16 and 21 would remove the single-test overlaps; that has
+not been done, to keep the PoCs as submitted.
 
 Matrix cells were produced with a local script (one compile per patch), not through the lab CLI;
 only the diagonal was run through `ci/certify.sh`.
 
 Reference PoC material for the remaining findings: the primary submission of 62 of the 63 findings
 contains a forge test (all but low `withheld-execution-fee-unattributed-in-pool-custody`, #98727).
-Of the 14 worked here, 3 were fork tests that needed porting or an authored reduction.
+Of the 22 worked here, 3 were fork tests that needed porting or an authored reduction.

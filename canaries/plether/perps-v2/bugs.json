@@ -580,12 +580,16 @@
     "win": "temporary-freezing-of-funds-24-hours",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97592, primary report #97592 (@go4ko) — https://reports.immunefi.com/plether/97592-sc-high-permissionless-atomic-protection-retries-prevent-owners-from-repairing-close-limits-and-freeze-position-margin-for-over-24-hours",
     "notes": "Permissionless retryPositionProtectionClose consumes the Latched state before the owner can amend unexecutable close limits.",
+    "fix": "fixes/permissionless-protection-retry-consumes-latched-state.patch",
+    "reference_poc": "reference/permissionless-protection-retry-consumes-latched-state",
     "sites": [
-      {"file": "PositionProtectionBook.sol", "lines": [[315, 328], [382, 406], [412, 419], [662, 668]], "kind": "report-cited", "function": ""},
-      {"file": "interfaces/IPositionProtectionActions.sol", "lines": [[32, 37]], "kind": "report-cited", "function": ""},
-      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[313, 315], [657, 680]], "kind": "report-cited", "function": ""},
-      {"file": "router/OrderExecutionOrchestrator.sol", "lines": [[10, 14]], "kind": "report-cited", "function": ""},
-      {"file": "OrderRecoverySidecar.sol", "lines": [[49, 64]], "kind": "report-cited", "function": ""}
+      {"file": "PositionProtectionBook.sol", "lines": [[290, 292]], "kind": "modified", "function": "_replace"},
+      {"file": "PositionProtectionBook.sol", "lines": [[320, 320], [323, 325]], "kind": "modified", "function": "amendLatchedPositionProtectionCloseLimits"},
+      {"file": "PositionProtectionBook.sol", "lines": [[357, 359]], "kind": "modified", "function": "cancelPositionProtectionAndCommitClose"},
+      {"file": "PositionProtectionBook.sol", "lines": [[392, 394]], "kind": "modified", "function": "retryPositionProtectionClose"},
+      {"file": "PositionProtectionBook.sol", "lines": [[532, 534]], "kind": "modified", "function": "_prepareActivation"},
+      {"file": "PositionProtectionBook.sol", "lines": [[830, 831]], "kind": "context", "function": "_requireProtectionAccountAvailable"},
+      {"file": "interfaces/IPositionProtectionActions.sol", "lines": [[32, 33]], "kind": "modified", "function": "replacePositionProtection"}
     ]
   },
   {
@@ -595,10 +599,16 @@
     "win": "temporary-freezing-of-funds-24-hours",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97628, primary report #97628 (@Tekmer) — https://reports.immunefi.com/plether/97628-sc-high-near-zero-junior-principal-lets-any-depositor-overflow-the-junior-deposit-quote-and-freeze-all-lp-epoch-settlement-including-senior-redemptions",
     "notes": "Junior deposits at near-zero principal inflate share supply until the deposit quote overflows and halts LP settlement.",
+    "fix": "fixes/junior-deposit-quote-overflow-halts-lp-settlement.patch",
+    "reference_poc": "reference/junior-deposit-quote-overflow-halts-lp-settlement",
     "sites": [
-      {"file": "libraries/HousePoolWaterfallAccountingLib.sol", "lines": [[76, 76]], "kind": "report-cited", "function": ""},
-      {"file": "HousePool.sol", "lines": [[494, 498], [854, 856], [881, 884], [903, 907], [917, 917], [1046, 1048]], "kind": "report-cited", "function": ""},
-      {"file": "TrancheVault.sol", "lines": [[1407, 1409]], "kind": "report-cited", "function": ""}
+      {"file": "TrancheVault.sol", "lines": [[36, 37], [177, 178]], "kind": "context", "function": ""},
+      {"file": "TrancheVault.sol", "lines": [[321, 322]], "kind": "context", "function": "_update"},
+      {"file": "TrancheVault.sol", "lines": [[1325, 1325]], "kind": "modified", "function": "maxRequestDeposit"},
+      {"file": "TrancheVault.sol", "lines": [[1395, 1395]], "kind": "modified", "function": "quoteBootstrapDeposit"},
+      {"file": "TrancheVault.sol", "lines": [[1397, 1398]], "kind": "context", "function": "quoteDepositFromState"},
+      {"file": "TrancheVault.sol", "lines": [[1403, 1403], [1407, 1409]], "kind": "modified", "function": "quoteDepositFromState"},
+      {"file": "interfaces/IAsyncTrancheVault.sol", "lines": [[42, 42]], "kind": "modified", "function": "maxRequestRedeem"}
     ]
   },
   {
@@ -608,9 +618,29 @@
     "win": "temporary-freezing-of-funds-24-hours",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97760, primary report #97760 (@Web3Vinay) — https://reports.immunefi.com/plether/97760-sc-high-a-leftover-pendingrecapitalizationassets-residual-reserves-lp-free-cash-and-makes-settlelpepoch-revert-every-time-so-lp-exits-stay-frozen-after-an-honest-recapitalization",
     "notes": "Stale pendingRecapitalizationAssets residual zeroes LP free assets and makes every settleLpEpoch revert.",
+    "fix": "fixes/stale-recapitalization-residual-reverts-settle-epoch.patch",
+    "reference_poc": "reference/stale-recapitalization-residual-reverts-settle-epoch",
     "sites": [
-      {"file": "CfdEngine.sol", "lines": [[649, 651]], "kind": "report-cited", "function": ""},
-      {"file": "HousePool.sol", "lines": [[571, 579], [842, 848], [1183, 1184], [1471, 1473], [1727, 1727], [1794, 1799], [1829, 1829]], "kind": "report-cited", "function": ""}
+      {"file": "HousePool.sol", "lines": [[21, 21]], "kind": "modified", "function": ""},
+      {"file": "HousePool.sol", "lines": [[161, 162]], "kind": "context", "function": ""},
+      {"file": "HousePool.sol", "lines": [[612, 613]], "kind": "context", "function": "payOut"},
+      {"file": "HousePool.sol", "lines": [[645, 646], [647, 648]], "kind": "context", "function": "recordClaimantInflow"},
+      {"file": "HousePool.sol", "lines": [[1561, 1562]], "kind": "context", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1565, 1578], [1584, 1585], [1590, 1595], [1598, 1598]], "kind": "modified", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1618, 1631]], "kind": "modified", "function": "_buildHousePoolContext"},
+      {"file": "HousePool.sol", "lines": [[1639, 1640], [1643, 1644], [1647, 1663], [1665, 1668], [1672, 1673]], "kind": "modified", "function": "_previewPendingAccountingState"},
+      {"file": "HousePool.sol", "lines": [[1674, 1675]], "kind": "context", "function": "_previewPendingAccountingState"},
+      {"file": "HousePool.sol", "lines": [[1759, 1777]], "kind": "modified", "function": "_applyPendingClaimantBucketsLive"},
+      {"file": "HousePool.sol", "lines": [[1787, 1793]], "kind": "modified", "function": "_decreasePendingClaimantBuckets"},
+      {"file": "HousePool.sol", "lines": [[1829, 1829], [1831, 1833]], "kind": "modified", "function": "_settleablePendingClaimantBuckets"},
+      {"file": "TrancheVault.sol", "lines": [[13, 14]], "kind": "context", "function": ""},
+      {"file": "TrancheVault.sol", "lines": [[853, 854]], "kind": "modified", "function": "cancelPendingDeposit"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[33, 58]], "kind": "modified", "function": "applyPendingClaimantBucketsPreview"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[83, 84]], "kind": "context", "function": "capClaimantBuckets"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[104, 106], [110, 110]], "kind": "modified", "function": "subtractClaimantBuckets"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[113, 114], [118, 131]], "kind": "modified", "function": "applyClaimantRecapitalizationIntent"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[139, 149], [151, 153], [157, 157], [160, 161], [163, 167]], "kind": "modified", "function": "applyRevenueIntent"},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[1, 125]], "kind": "modified", "function": "juniorRevenueWithoutOwners"}
     ]
   },
   {
@@ -620,10 +650,29 @@
     "win": "theft-of-unclaimed-yield",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97844, primary report #97844 (@TaiChi_Audit_Group) — https://reports.immunefi.com/plether/97844-sc-high-repeated-capped-recapitalization-erases-senior-s-recovery-watermark",
     "notes": "Repeated reconcile after a partial recapitalization overwrites the senior high-water mark and diverts Senior recovery to Junior.",
+    "fix": "fixes/repeated-reconcile-overwrites-senior-high-water-mark.patch",
+    "reference_poc": "reference/repeated-reconcile-overwrites-senior-high-water-mark",
     "sites": [
-      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[103, 110], [111, 122]], "kind": "report-cited", "function": ""},
-      {"file": "HousePool.sol", "lines": [[797, 821], [1562, 1598]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[68, 68]], "kind": "report-cited", "function": ""}
+      {"file": "HousePool.sol", "lines": [[21, 21]], "kind": "modified", "function": ""},
+      {"file": "HousePool.sol", "lines": [[161, 162]], "kind": "context", "function": ""},
+      {"file": "HousePool.sol", "lines": [[612, 613]], "kind": "context", "function": "payOut"},
+      {"file": "HousePool.sol", "lines": [[645, 646], [647, 648]], "kind": "context", "function": "recordClaimantInflow"},
+      {"file": "HousePool.sol", "lines": [[1561, 1562]], "kind": "context", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1565, 1578], [1584, 1585], [1590, 1595], [1598, 1598]], "kind": "modified", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1618, 1631]], "kind": "modified", "function": "_buildHousePoolContext"},
+      {"file": "HousePool.sol", "lines": [[1639, 1640], [1643, 1644], [1647, 1663], [1665, 1668], [1672, 1673]], "kind": "modified", "function": "_previewPendingAccountingState"},
+      {"file": "HousePool.sol", "lines": [[1674, 1675]], "kind": "context", "function": "_previewPendingAccountingState"},
+      {"file": "HousePool.sol", "lines": [[1759, 1777]], "kind": "modified", "function": "_applyPendingClaimantBucketsLive"},
+      {"file": "HousePool.sol", "lines": [[1787, 1793]], "kind": "modified", "function": "_decreasePendingClaimantBuckets"},
+      {"file": "HousePool.sol", "lines": [[1829, 1829], [1831, 1833]], "kind": "modified", "function": "_settleablePendingClaimantBuckets"},
+      {"file": "TrancheVault.sol", "lines": [[13, 14]], "kind": "context", "function": ""},
+      {"file": "TrancheVault.sol", "lines": [[853, 854]], "kind": "modified", "function": "cancelPendingDeposit"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[33, 58]], "kind": "modified", "function": "applyPendingClaimantBucketsPreview"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[83, 84]], "kind": "context", "function": "capClaimantBuckets"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[104, 106], [110, 110]], "kind": "modified", "function": "subtractClaimantBuckets"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[113, 114], [118, 131]], "kind": "modified", "function": "applyClaimantRecapitalizationIntent"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[139, 149], [151, 153], [157, 157], [160, 161], [163, 167]], "kind": "modified", "function": "applyRevenueIntent"},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[1, 125]], "kind": "modified", "function": "juniorRevenueWithoutOwners"}
     ]
   },
   {
@@ -633,10 +682,31 @@
     "win": "temporary-freezing-of-funds-24-hours",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97881, primary report #97881 (@deltabear) — https://reports.immunefi.com/plether/97881-sc-high-unredeemable-senior-seed-counted-by-the-junior-withdrawal-covenant-in-housepool-leads-to-temporary-freezing-of-funds-for-at-least-24-hours",
     "notes": "Frozen-window Senior exit strands fee principal on the seed floor and pins Junior withdrawals through the covenant.",
+    "fix": "fixes/frozen-window-senior-exit-strands-fee-principal.patch",
+    "reference_poc": "reference/frozen-window-senior-exit-strands-fee-principal",
     "sites": [
-      {"file": "HousePool.sol", "lines": [[857, 857], [1147, 1155], [1209, 1216], [1737, 1754]], "kind": "report-cited", "function": ""},
-      {"file": "TrancheVault.sol", "lines": [[322, 324], [1630, 1636]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/HousePoolSeniorCapacityLib.sol", "lines": [[87, 89]], "kind": "report-cited", "function": ""}
+      {"file": "HousePool.sol", "lines": [[183, 184]], "kind": "modified", "function": ""},
+      {"file": "HousePool.sol", "lines": [[197, 198]], "kind": "context", "function": ""},
+      {"file": "HousePool.sol", "lines": [[445, 446]], "kind": "context", "function": "lpEpochStart"},
+      {"file": "HousePool.sol", "lines": [[449, 449]], "kind": "modified", "function": "isSeedLifecycleComplete"},
+      {"file": "HousePool.sol", "lines": [[455, 455]], "kind": "modified", "function": "hasSeedLifecycleStarted"},
+      {"file": "HousePool.sol", "lines": [[464, 464]], "kind": "modified", "function": "canAcceptOrdinaryDeposits"},
+      {"file": "HousePool.sol", "lines": [[525, 525]], "kind": "modified", "function": "canIncreaseRisk"},
+      {"file": "HousePool.sol", "lines": [[533, 533]], "kind": "modified", "function": "activateTrading"},
+      {"file": "HousePool.sol", "lines": [[730, 730], [744, 744], [754, 754]], "kind": "modified", "function": "initializeSeedPosition"},
+      {"file": "HousePool.sol", "lines": [[881, 881]], "kind": "modified", "function": "_settleLpEpoch"},
+      {"file": "HousePool.sol", "lines": [[1207, 1207]], "kind": "modified", "function": "_juniorSettlementCapacity"},
+      {"file": "HousePool.sol", "lines": [[1208, 1209]], "kind": "context", "function": "_juniorSettlementCapacity"},
+      {"file": "HousePool.sol", "lines": [[1216, 1216]], "kind": "modified", "function": "_juniorSettlementCapacity"},
+      {"file": "HousePool.sol", "lines": [[1272, 1272]], "kind": "modified", "function": "getMaxSeniorWithdraw"},
+      {"file": "HousePool.sol", "lines": [[1282, 1282]], "kind": "modified", "function": "getMaxJuniorWithdraw"},
+      {"file": "HousePool.sol", "lines": [[1320, 1321]], "kind": "modified", "function": "getPendingTrancheState"},
+      {"file": "HousePool.sol", "lines": [[1424, 1427]], "kind": "modified", "function": "frozenLpFeeBps"},
+      {"file": "HousePool.sol", "lines": [[1567, 1568]], "kind": "context", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1569, 1569], [1572, 1572]], "kind": "modified", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1655, 1655]], "kind": "modified", "function": "_previewPendingAccountingState"},
+      {"file": "HousePool.sol", "lines": [[1726, 1727]], "kind": "context", "function": "_buildWithdrawalSnapshot"},
+      {"file": "HousePool.sol", "lines": [[1737, 1758]], "kind": "modified", "function": "_checkpointSeniorCouponBeforePrincipalMutation"}
     ]
   },
   {
@@ -646,12 +716,12 @@
     "win": "temporary-freezing-of-funds-24-hours",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97903, primary report #97903 (@Nyko) — https://reports.immunefi.com/plether/97903-sc-high-close-vpi-is-unbounded-at-small-nonzero-net-pool-depth-a-healthy-close-or-keeper-triggered-stop-loss-loses-the-whole-account-balance-in-degraded-mode",
     "notes": "Unbounded close VPI charge at small positive pool depth empties healthy minority- side accounts.",
+    "fix": "fixes/unbounded-close-vpi-charge-at-small-pool-depth.patch",
+    "reference_poc": "reference/unbounded-close-vpi-charge-at-small-pool-depth",
     "sites": [
-      {"file": "CfdMath.sol", "lines": [[96, 107], [134, 138]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/CloseAccountingLib.sol", "lines": [[105, 111], [116, 118]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[1111, 1133]], "kind": "report-cited", "function": ""},
-      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[274, 276]], "kind": "report-cited", "function": ""},
-      {"file": "CfdEngine.sol", "lines": [[849, 850]], "kind": "report-cited", "function": ""}
+      {"file": "libraries/CfdEnginePlanLib.sol", "lines": [[1341, 1342]], "kind": "context", "function": "_buildCloseState"},
+      {"file": "libraries/CloseAccountingLib.sol", "lines": [[23, 24], [36, 37]], "kind": "context", "function": ""},
+      {"file": "libraries/CloseAccountingLib.sol", "lines": [[105, 105], [107, 107]], "kind": "modified", "function": "buildCloseState"}
     ]
   },
   {
@@ -660,7 +730,31 @@
     "severity": "high",
     "win": "permanent-freezing-of-unclaimed-yield",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-97968, primary report #97968 (@tinnohofficial) — https://reports.immunefi.com/plether/97968-sc-high-incomplete-med-12-fix-after-partial-senior-impairment-later-lp-revenue-displaces-the-owner-s-recapitalization-into-unassignedassets",
-    "notes": "Owner recapitalization lands in the ownerless unassignedAssets bucket after Senior- gap-first reconciliation."
+    "notes": "Owner recapitalization lands in the ownerless unassignedAssets bucket after Senior- gap-first reconciliation.",
+    "fix": "fixes/recapitalization-lands-in-unassigned-assets.patch",
+    "reference_poc": "reference/recapitalization-lands-in-unassigned-assets",
+    "sites": [
+      {"file": "HousePool.sol", "lines": [[21, 21]], "kind": "modified", "function": ""},
+      {"file": "HousePool.sol", "lines": [[161, 162]], "kind": "context", "function": ""},
+      {"file": "HousePool.sol", "lines": [[612, 613]], "kind": "context", "function": "payOut"},
+      {"file": "HousePool.sol", "lines": [[645, 646], [647, 648]], "kind": "context", "function": "recordClaimantInflow"},
+      {"file": "HousePool.sol", "lines": [[1561, 1562]], "kind": "context", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1565, 1578], [1584, 1585], [1590, 1595], [1598, 1598]], "kind": "modified", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1618, 1631]], "kind": "modified", "function": "_buildHousePoolContext"},
+      {"file": "HousePool.sol", "lines": [[1639, 1640], [1643, 1644], [1647, 1663], [1665, 1668], [1672, 1673]], "kind": "modified", "function": "_previewPendingAccountingState"},
+      {"file": "HousePool.sol", "lines": [[1674, 1675]], "kind": "context", "function": "_previewPendingAccountingState"},
+      {"file": "HousePool.sol", "lines": [[1759, 1777]], "kind": "modified", "function": "_applyPendingClaimantBucketsLive"},
+      {"file": "HousePool.sol", "lines": [[1787, 1793]], "kind": "modified", "function": "_decreasePendingClaimantBuckets"},
+      {"file": "HousePool.sol", "lines": [[1829, 1829], [1831, 1833]], "kind": "modified", "function": "_settleablePendingClaimantBuckets"},
+      {"file": "TrancheVault.sol", "lines": [[13, 14]], "kind": "context", "function": ""},
+      {"file": "TrancheVault.sol", "lines": [[853, 854]], "kind": "modified", "function": "cancelPendingDeposit"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[33, 58]], "kind": "modified", "function": "applyPendingClaimantBucketsPreview"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[83, 84]], "kind": "context", "function": "capClaimantBuckets"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[104, 106], [110, 110]], "kind": "modified", "function": "subtractClaimantBuckets"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[113, 114], [118, 131]], "kind": "modified", "function": "applyClaimantRecapitalizationIntent"},
+      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[139, 149], [151, 153], [157, 157], [160, 161], [163, 167]], "kind": "modified", "function": "applyRevenueIntent"},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[1, 125]], "kind": "modified", "function": "juniorRevenueWithoutOwners"}
+    ]
   },
   {
     "id": "back-to-back-override-days-freeze-oracle",
@@ -686,11 +780,14 @@
     "win": "theft-of-unclaimed-yield",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-99735, primary report #99735 (@ChaseTheLight) — https://reports.immunefi.com/plether/99735-sc-high-an-extra-permissionless-settlement-pass-lets-senior-exit-with-housepool-junior-principal",
     "notes": "Extra permissionless settlement pass over a value round trip shifts Junior principal to impaired Senior.",
+    "fix": "fixes/extra-settlement-pass-shifts-junior-principal-to-senior.patch",
+    "reference_poc": "reference/extra-settlement-pass-shifts-junior-principal-to-senior",
     "sites": [
-      {"file": "libraries/HousePoolWaterfallAccountingLib.sol", "lines": [[98, 110], [147, 158], [172, 183]], "kind": "report-cited", "function": ""},
-      {"file": "HousePool.sol", "lines": [[698, 700], [810, 815], [1584, 1584]], "kind": "report-cited", "function": ""},
-      {"file": "OrderRouter.sol", "lines": [[474, 484]], "kind": "report-cited", "function": ""},
-      {"file": "router/OrderLiquidationBatchLogic.sol", "lines": [[549, 581]], "kind": "report-cited", "function": ""}
+      {"file": "HousePool.sol", "lines": [[657, 658]], "kind": "context", "function": "recordClaimantInflow"},
+      {"file": "HousePool.sol", "lines": [[668, 671]], "kind": "modified", "function": "assignUnassignedAssets"},
+      {"file": "HousePool.sol", "lines": [[678, 679]], "kind": "context", "function": "assignUnassignedAssets"},
+      {"file": "HousePool.sol", "lines": [[691, 697]], "kind": "modified", "function": "assignUnassignedAssets"},
+      {"file": "interfaces/IHousePool.sol", "lines": [[411, 412]], "kind": "context", "function": "settleLpEpoch"}
     ]
   },
   {
