@@ -70,16 +70,19 @@ How each `bugs.json` field was derived:
 ## 4. Fix mapping
 
 Done at the commit level on 2026-12-02 against upstream `master` at `35d8ae3` (2026-11-27, the
-v2.1.0 Arbitrum Sepolia testnet release). No patch has been extracted and no mapping has been
+v2.1.0 Arbitrum Sepolia testnet release). **Re-checked 2026-12-07** against `master` at `0bee391`:
+no fix has merged since (the only merge, PR #185, is a feature), but upstream opened fix PRs
+#175–#178, #180, #182–#184 and deployed all but #184 to Arbitrum Sepolia as v2.2.0 (2026-12-06)
+from an **unmerged** integration branch (PR #179, `39632b6`). Rows touched by that are updated below. No patch has been extracted and no mapping has been
 tested: every row below comes from reading, and AUTHORING §4 says certification, not reading,
 decides sufficiency.
 
 Method:
 
 - **named** — the finding's primary report id appears in the PR's "Related Immunefi reports"
-  section, the PR body, or the commit message. This covers 46 findings.
+  section, the PR body, or the commit message. This covers 47 findings.
 - **content** — no id anywhere; matched by the commit's subject and diff against the report's
-  mechanism and cited lines (10 findings).
+  mechanism and cited lines (9 findings).
 - Each mapping was cross-checked by mapping every post-snapshot commit's changed lines back to
   snapshot coordinates and intersecting them with the finding's `sites`.
 
@@ -88,26 +91,28 @@ Method:
 | fixed | 14 | 8 | 5 | 15 | 42 |
 | partial | 1 | 0 | 1 | 0 | 2 |
 | mitigation | 2 | 1 | 0 | 0 | 3 |
-| unclear | 0 | 1 | 2 | 2 | 5 |
+| unclear | 0 | 0 | 1 | 2 | 3 |
 | accepted | 0 | 0 | 3 | 0 | 3 |
-| open PR | 1 | 0 | 0 | 0 | 1 |
+| open PR | 1 | 1 | 1 | 0 | 3 |
 | none found | 0 | 0 | 0 | 7 | 7 |
 
 Status meanings: *fixed* — a merged code change the upstream PR presents as the fix; *partial* —
 the PR says it covers part of the report; *mitigation* — the PR calls itself a mitigation, or the
 change is off by default or outside the in-scope contracts; *unclear* — candidate commits exist but
 the link is not established; *accepted* — documented as accepted risk, no code change; *open PR* —
-a fix exists only in an unmerged PR; *none found* — the cited code is unchanged at upstream HEAD
+a fix exists only in an unmerged PR (it may already be deployed on testnet from the integration
+branch; it is still not on `master`); *none found* — the cited code is unchanged at upstream HEAD
 and no commit, PR or `SECURITY.md` entry refers to the finding.
 
 Things that follow from this:
 
-- **Not every finding is fixed upstream.** Report 97677 (critical) is fixed only in open PR #175,
-  seven lows have no fix at all, and three findings are accepted risks. Check these against the
+- **Not every finding is fixed upstream.** Reports 97677 (critical), 98416 (high) and 99501
+  (medium) are fixed only in open PRs #175, #178 and #180. All three are in the v2.2.0 testnet
+  deployment but unmerged; curation of them **waits for the merge** (decision 2026-12-07). Seven lows have no fix at all, and three findings are accepted risks. Check these against the
   disclosure rule before publishing a patch or PoC for them.
 - **The "62 `fix(...)` commits" count is unrelated to the 63 findings.** It counts every commit
   whose subject starts with `fix`, including CI, test, keeper, paymaster and build fixups. The
-  mapping is many-to-many: squash commit `a29c43d` (PR #139) carries five findings, PR #143 three,
+  mapping is many-to-many: squash commit `a29c43d` (PR #139) carries four fixed findings, PR #143 three,
   and several findings need more than one commit.
 - **Entanglement is heavy.** PR #139 and PR #140 are multi-finding changes, `628ad5c` bumps every
   pragma to 0.8.39, and `7843995` is an integration fixup touching many of the same files. Per-bug
@@ -121,7 +126,7 @@ Things that follow from this:
 | report | severity | bug id | status | PR | commits | basis | note |
 |---|---|---|---|---|---|---|---|
 | 97591 | critical | `junior-nav-ignores-open-vpi-accrued` | fixed | #140 | `2897797` `197f30c` `5633582` `58b2ce5` | named |  |
-| 97677 | critical | `junior-redemption-against-uncollected-pnl-pledge` | open PR | #175 (open) | — | named | not merged at upstream HEAD; the bug is still present on `master` |
+| 97677 | critical | `junior-redemption-against-uncollected-pnl-pledge` | open PR | #175 (open) | — | named | head `2e0f6ba`; deployed on testnet in v2.2.0 from the unmerged integration branch; still not on `master` at `0bee391` |
 | 97858 | critical | `pool-cash-swing-voids-and-revives-pinned-open` | fixed | #157 | `07f1bb7` `c57707e` `1e473c6` `d1013bc` | named | PR says it addresses the LP-withdrawal path |
 | 97906 | critical | `stale-post-commit-pyth-tick-at-macro-release` | mitigation | #154 | `17590e0` | named | adds a configurable settlement delay; ships with the old one-second default, so default behaviour is unchanged |
 | 98014 | critical | `oracle-rotation-drops-feed-timestamp-watermarks` | fixed | #153 | `1e0cffe` `3281dab` | named |  |
@@ -138,15 +143,15 @@ Things that follow from this:
 | 99756 | critical | `zero-value-senior-head-defers-junior-exit` | fixed | #149 | `45030e7` | named |  |
 | 99855 | critical | `pending-revenue-booked-gross-of-trader-payouts` | fixed | #144 | `9c4bdce` | named |  |
 | 100087 | critical | `partial-close-netting-strips-residual-margin` | fixed | #147 | `b1693a4` | named |  |
-| 97590 | high | `hedged-pair-close-latches-degraded-mode` | mitigation | #138, #139 | `d0fcf1d` `a29c43d` | named | both PRs label themselves mitigations; the degraded-mode trigger is not changed |
+| 97590 | high | `hedged-pair-close-latches-degraded-mode` | mitigation | #138, #139 | `d0fcf1d` `a29c43d` | named | both PRs label themselves mitigations; the degraded-mode trigger is not changed; open PR #177 (`4799d2e`, in v2.2.0, unmerged) unblocks withdrawals in degraded mode but names no report |
 | 97592 | high | `permissionless-protection-retry-consumes-latched-state` | fixed | #158 | `53ce1dc` | named |  |
 | 97628 | high | `junior-deposit-quote-overflow-halts-lp-settlement` | fixed | #143 | `d4dd7cf` | named | PR #159 for the same report was closed unmerged |
-| 97760 | high | `stale-recapitalization-residual-reverts-settle-epoch` | fixed | #139 | `a29c43d` | named | squash commit shared by five findings |
-| 97844 | high | `repeated-reconcile-overwrites-senior-high-water-mark` | fixed | #139 | `a29c43d` | named | squash commit shared by five findings |
+| 97760 | high | `stale-recapitalization-residual-reverts-settle-epoch` | fixed | #139 | `a29c43d` | named | squash commit shared by four findings; open PR #182 (`ecbc637`, in v2.2.0, unmerged) is a second fix for this report, so `a29c43d` alone is not upstream's complete fix |
+| 97844 | high | `repeated-reconcile-overwrites-senior-high-water-mark` | fixed | #139 | `a29c43d` | named | squash commit shared by four findings |
 | 97881 | high | `frozen-window-senior-exit-strands-fee-principal` | fixed | #161 | `9ce3cc4` | named |  |
 | 97903 | high | `unbounded-close-vpi-charge-at-small-pool-depth` | fixed | #162 | `fc45af4` | named |  |
-| 97968 | high | `recapitalization-lands-in-unassigned-assets` | fixed | #139 | `a29c43d` | named | squash commit shared by five findings |
-| 98416 | high | `back-to-back-override-days-freeze-oracle` | unclear | #146 | `75c48bc` `f00c109` | named | PR lists it as "remains related"; the weekend lockout "still needs to be checked" |
+| 97968 | high | `recapitalization-lands-in-unassigned-assets` | fixed | #139 | `a29c43d` | named | squash commit shared by four findings |
+| 98416 | high | `back-to-back-override-days-freeze-oracle` | open PR | #178 (open) | — | named | head `337d477`; names the report and removes the day overrides. Deployed on testnet in v2.2.0, not on `master`. Earlier PR #146 (`75c48bc` `f00c109`) only listed it as "remains related" |
 | 99735 | high | `extra-settlement-pass-shifts-junior-principal-to-senior` | fixed | #160 | `6d59601` | named |  |
 | 97601 | medium | `whole-day-calendar-override-misses-partial-day-closures` | fixed | #146 | `75c48bc` `f00c109` | named | needs the closure intervals configured by governance |
 | 97603 | medium | `batch-basket-reuse-newest-component-time-check` | fixed | #164 | `80b544e` | content |  |
@@ -157,13 +162,13 @@ Things that follow from this:
 | 98795 | medium | `liquidation-reserve-ratchets-on-opens` | fixed | #168 | `d4b877e` | content |  |
 | 98994 | medium | `pledged-loss-at-zero-principal-reassigns-unassigned-assets` | unclear | #139 / #166 / direct | `a29c43d` `bf6bf4c` `18b874a` | content | three commits change the cited reconcile code; which one kills the exploit is not established |
 | 99422 | medium | `frozen-oracle-liquidation-shifts-capped-mark` | accepted | — | `46dec7c` (docs) | named | accepted risk, no code fix |
-| 99501 | medium | `post-recapitalization-settlement-strands-recapitalization` | unclear | #139 | `a29c43d` | content | only commit touching the cited lines; not named in the PR |
+| 99501 | medium | `post-recapitalization-settlement-strands-recapitalization` | open PR | #180 (open) | — | named | head `a517d00`; names the report. Deployed on testnet in v2.2.0, not on `master`. The earlier content match to PR #139 `a29c43d` was wrong |
 | 99795 | medium | `withdrawn-free-settlement-waives-close-vpi-charge` | partial | #171 (direct), #167 | `6be330e`, `11e6314` (docs) | named | withdrawal block added; the residual is recorded as accepted risk |
 | 97600 | low | `head-only-erc7540-claim-views-return-zero` | fixed | #169 | `a4a410e` | named |  |
 | 97602 | low | `treasury-rotation-changes-execution-config-hash` | none found | — | — | — | treasury is still part of the execution config hash at HEAD |
 | 97610 | low | `renounce-ownership-latches-degraded-mode` | fixed | #169 | `fef41d8` | named |  |
 | 97622 | low | `protection-order-creation-reverts-after-fill` | fixed | #171 (direct) | `7ce1b80` | named |  |
-| 97715 | low | `post-wipe-recapitalization-resets-senior-high-water-mark` | fixed | #139 | `a29c43d` | named | squash commit shared by five findings |
+| 97715 | low | `post-wipe-recapitalization-resets-senior-high-water-mark` | fixed | #139 | `a29c43d` | named | squash commit shared by four findings |
 | 97733 | low | `binding-order-cancelled-by-withdrawing-free-settlement` | fixed | #171 (direct) | `6be330e` | content | same withdrawal block as 99795 |
 | 97833 | low | `commit-carry-escapes-increase-order-limits` | fixed | #141 | `daf2657` | named |  |
 | 97836 | low | `liquidation-batch-stops-at-keeper-with-open-position` | none found | — | — | — | batch gas budget constants unchanged at HEAD |
@@ -235,7 +240,8 @@ patches apply with `-p2` into `lib/target` — certify with `STRIP=2`. All bugs 
 `foundry.toml` (solc 0.8.35, `via_ir`, the three submodule commits pinned at the snapshot).
 
 Not yet attempted: the four criticals without a clean upstream fix (#97677 open PR only, #97906
-and #99589 mitigations, #98035 partial), and all highs, mediums and lows.
+and #99589 mitigations, #98035 partial), the two highs without one (#97590 mitigation, #98416 open
+PR only), and all mediums and lows. #97677, #98416 and #99501 wait for their PRs to merge.
 
 ## 6. Dropped candidates
 

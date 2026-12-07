@@ -17,6 +17,8 @@ Mechanical changes from the submission: the test contract `PoCRecapResidualFreez
 
 **Shared patch.** Upstream fixed this finding together with two other certified highs (`stale-recapitalization-residual-reverts-settle-epoch` #97760, `repeated-reconcile-overwrites-senior-high-water-mark` #97844, `recapitalization-lands-in-unassigned-assets` #97968) in one refactor that replaces the reconcile planning library. The three bugs carry the same patch file, so the counterfactual judge cannot tell them apart. The PR's second pre-squash commit (`3137029`, payout-debit bookkeeping) is not needed to kill any of the three exploits and is left out.
 
+**Upstream follow-up (checked 2026-12-07).** Open PR #182 (`ecbc637`) is a second fix for this report and is deployed on testnet in v2.2.0, but is not merged to `master`. The patch here is the merged PR #139 change only: it kills this exploit, but it is not upstream's complete fix. Revisit when #182 merges.
+
 ## Files
 
 - `PocTest.sol`
