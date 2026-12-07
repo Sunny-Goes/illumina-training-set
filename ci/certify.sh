@@ -49,45 +49,9 @@ WORK=${CERTIFY_WORKSPACE:-}
 RECONSTRUCTED=""
 if [ -z "$WORK" ]; then
     RECONSTRUCTED=1
-    WORK=$(mktemp -d /tmp/canary-certify-XXXX)
-    echo "certify: reconstructing workspace in $WORK"
+    . "$(dirname "$0")/reconstruct.sh"
     REF=$(echo "$BUGS" | head -1 | awk '{print $3}')
-    cp "$CANARY/$REF/foundry.toml" "$WORK/foundry.toml"
-
-    FULL=$(mktemp -d /tmp/canary-target-XXXX)
-    git init -q "$FULL"
-    git -C "$FULL" remote add origin "$REPO"
-    git -C "$FULL" sparse-checkout set $SUBDIR
-    git -C "$FULL" fetch -q --depth=1 --filter=blob:none origin "$SNAPSHOT"
-    git -C "$FULL" checkout -q --detach FETCH_HEAD
-    # SUBDIR may list several repo subtrees: the first is the audit target
-    # (→ TARGET_DIR), the rest land at lib/<basename> (e.g. plether's packages/shared).
-    FIRST=1
-    for SD in $SUBDIR; do
-        if [ "$FIRST" = 1 ]; then
-            DEST="$WORK/$TARGET_DIR"
-            FIRST=0
-        else
-            DEST="$WORK/lib/$(basename "$SD")"
-        fi
-        mkdir -p "$DEST"
-        cp -r "$FULL/$SD/." "$DEST/"
-    done
-
-    # every dependency declared in the reference foundry.toml (forge-std, OpenZeppelin, …)
-    python3 - "$WORK/foundry.toml" <<'EOF' | while read -r DEP_NAME DEP_GIT DEP_REV DEP_VER; do
-import re, sys
-text = open(sys.argv[1]).read()
-for m in re.finditer(r'([\w.-]+)\s*=\s*\{\s*version\s*=\s*"([^"]+)",\s*git\s*=\s*"([^"]+)",\s*rev\s*=\s*"([^"]+)"', text):
-    print(m.group(1), m.group(3), m.group(4), m.group(2))
-EOF
-        DEP="$WORK/dependencies/$DEP_NAME-$DEP_VER"
-        echo "certify: fetching $DEP_NAME@$DEP_VER"
-        git init -q "$DEP"
-        git -C "$DEP" remote add origin "$DEP_GIT"
-        git -C "$DEP" fetch -q --depth=1 origin "$DEP_REV"
-        git -C "$DEP" checkout -q --detach FETCH_HEAD
-    done
+    WORK=$(reconstruct_workspace "$CANARY" "$REF")
 fi
 
 FAILED=0

@@ -25,3 +25,21 @@ jobs:
       - run: pip install /tmp/illumina-lab
       - run: ci/certify.sh canaries/honk/precompile-success-unchecked
       - run: ci/certify.sh canaries/vechain-stargate/hayabusa
+      # the leak boundary: ground-truth markers must be absent from every fetched tree
+      - run: |
+          for c in canaries/*/*; do
+            if [ "$c" = "canaries/plether/v2" ]; then
+              SPARSE="packages/perps packages/shared" ci/leak-check.sh "$c"
+            else
+              ci/leak-check.sh "$c"
+            fi
+          done
+      # the specificity matrix: each fix must kill only its own PoC (trivial under 2 bugs)
+      - run: |
+          for c in canaries/*/*; do
+            if [ "$c" = "canaries/plether/v2" ]; then
+              SUBDIR="packages/perps packages/shared" ci/specificity.sh "$c"
+            else
+              ci/specificity.sh "$c"
+            fi
+          done
