@@ -1,0 +1,13 @@
+{
+  "id": "plether-v2",
+  "pack": "plether",
+  "target": "plether-v2",
+  "snapshot_sha": "a82d4fefb02768e5b3bddcc97dee371eee24fea8",
+  "target_subdir": "packages/perps",
+  "links": [
+    "https://github.com/immunefi-team/audit-comp-plether",
+    "https://github.com/Plether-Fi/plether-core",
+    "https://immunefi.com/audit-competition/plether/"
+  ],
+  "notes": "Historical canary from the Plether Perps audit competition (2026-11-02 to 2026-11-16, $80k pool, 310 researchers, 1,391 submissions, 63 unique findings). Snapshot is the competition repo tip; blob-for-blob correspondence with upstream Plether-Fi/plether-core is verified during curation (fix history lives upstream). bugs.json catalogues all 63 unique findings from the official report (18 critical, 10 high, 11 medium, 24 low); fix patches and reference PoCs land per certification wave — see README.md."
+}

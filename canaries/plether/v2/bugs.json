@@ -1,0 +1,3516 @@
+[
+ {
+  "id": "junior-nav-ignores-open-positions-signed-vpiaccrued",
+  "files": [
+   "CfdEngineSettlementSidecar.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-97591 (report #97591) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Junior NAV ignores open positions' signed vpiAccrued, letting a trader who is also an LP extract incumbent principal",
+  "sites": [
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      454,
+      464
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      333,
+      333
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      442,
+      444
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      466,
+      477
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolAccountingLib.sol",
+    "lines": [
+     [
+      63,
+      71
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineProtocolLens.sol",
+    "lines": [
+     [
+      70,
+      70
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CloseAccountingLib.sol",
+    "lines": [
+     [
+      112,
+      118
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "junior-redemption-funded-in-cash-an-uncollected",
+  "files": [
+   "CfdMath.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-97677 (report #97677) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Junior redemption funded in cash against an uncollected flat-short PnL pledge drains remaining junior LPs",
+  "sites": [
+   {
+    "file": "CfdMath.sol",
+    "lines": [
+     [
+      76,
+      90
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TerminalNavBookV2.sol",
+    "lines": [
+     [
+      433,
+      434
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TerminalNavBookV2.sol",
+    "lines": [
+     [
+      592,
+      598
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolAccountingLib.sol",
+    "lines": [
+     [
+      60,
+      78
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolAccountingLib.sol",
+    "lines": [
+     [
+      46,
+      55
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1005,
+      1008
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      610,
+      616
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      1053,
+      1061
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1146,
+      1154
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      479,
+      484
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      240,
+      247
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "owner-driven-pool-cash-swings-void-revive",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-97858 (report #97858) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Owner-driven pool-cash swings void and revive a pinned open order, turning it into a free option against LPs",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      610,
+      614
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      240,
+      243
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      479,
+      484
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      493,
+      500
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      755,
+      759
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      119,
+      126
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      849,
+      853
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "MarginClearinghouse.sol",
+    "lines": [
+     [
+      663,
+      673
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1007,
+      1008
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      336,
+      337
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "stale-first-post-commit-pyth-tick-at",
+  "files": [
+   "OrderLifecycleBook.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-97906 (report #97906) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Stale first post-commit Pyth tick at macro releases lets traders extract LP capital through delayed orders",
+  "sites": [
+   {
+    "file": "OrderLifecycleBook.sol",
+    "lines": [
+     [
+      287,
+      295
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      287,
+      289
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      869,
+      873
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      910,
+      911
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      240,
+      247
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "oracle-rotation-drops-feed-timestamp-watermarks-a",
+  "files": [
+   "OrderRouterAdmin.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-98014 (report #98014) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Oracle rotation drops per-feed timestamp watermarks, letting a regressed signed basket trigger a victim's stop-loss",
+  "sites": [
+   {
+    "file": "OrderRouterAdmin.sol",
+    "lines": [
+     [
+      184,
+      204
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      518,
+      529
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      776,
+      794
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      892,
+      896
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      874,
+      874
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      371,
+      379
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "open-time-vpi-rebate-no-lifetime-floor",
+  "files": [
+   "libraries/CloseAccountingLib.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-98035 (report #98035) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Open-time VPI rebate has no lifetime floor, so a depth collapse drains a remaining junior LP's principal",
+  "sites": [
+   {
+    "file": "libraries/CloseAccountingLib.sol",
+    "lines": [
+     [
+      112,
+      118
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      973,
+      978
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      333,
+      333
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      473,
+      480
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      442,
+      444
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      604,
+      613
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      466,
+      470
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      835,
+      835
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolWaterfallAccountingLib.sol",
+    "lines": [
+     [
+      167,
+      175
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      913,
+      919
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "MarginClearinghouse.sol",
+    "lines": [
+     [
+      883,
+      907
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "coupon-drained-junior-principal-repeated-deposits-push",
+  "files": [
+   "TrancheVault.sol"
+  ],
+  "severity": "critical",
+  "win": "permanent-freezing-of-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-98172 (report #98172) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Coupon-drained Junior principal lets repeated deposits push share supply into the VIRTUAL_SHARES overflow band, freezing redemptions",
+  "sites": [
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      36,
+      36
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      1385,
+      1390
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      1853,
+      1867
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      1403,
+      1410
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolWaterfallAccountingLib.sol",
+    "lines": [
+     [
+      65,
+      91
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      1611,
+      1617
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "assignunassignedassets-mints-new-junior-shares-to-a",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-98209 (report #98209) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "assignUnassignedAssets mints new Junior shares to a single receiver at the current mark while Junior is marked at zero",
+  "sites": []
+ },
+ {
+  "id": "commit-screen-ignores-queued-side-increases-so",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-98854 (report #98854) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Commit screen ignores queued same-side increases, so an addMargin rescue turns a failing order into a free price option",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      610,
+      614
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      82,
+      94
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      431,
+      437
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      846,
+      853
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      505,
+      515
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      240,
+      247
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "liquidation-cleanup-of-a-thin-side-position",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-98941 (report #98941) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Liquidation cleanup of a thin same-side position cancels a price-pinned open, turning it into a free option against LPs",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      610,
+      614
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      493,
+      500
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      1453,
+      1463
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationHandler.sol",
+    "lines": [
+     [
+      60,
+      72
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationHandler.sol",
+    "lines": [
+     [
+      118,
+      120
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "junior-maintenance-fee-accrual-overflows-a-pumped",
+  "files": [
+   "TrancheVault.sol"
+  ],
+  "severity": "critical",
+  "win": "permanent-freezing-of-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-99075 (report #99075) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Junior maintenance-fee accrual overflows a pumped Junior share supply and permanently blocks all LP epoch settlement",
+  "sites": [
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      40,
+      40
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      835,
+      835
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1815,
+      1815
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1713,
+      1718
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      437,
+      442
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      319,
+      319
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      387,
+      391
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      272,
+      297
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      671,
+      671
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "trader-set-executionwindowseconds-below-keeper-latency-owner",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-99136 (report #99136) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Trader-set executionWindowSeconds below keeper latency lets the owner fill pinned orders only on favourable moves",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      610,
+      614
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderExecutionOrchestrator.sol",
+    "lines": [
+     [
+      11,
+      11
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterAdmin.sol",
+    "lines": [
+     [
+      338,
+      343
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderLifecycleBook.sol",
+    "lines": [
+     [
+      287,
+      295
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      240,
+      243
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      388,
+      394
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      303,
+      303
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      336,
+      337
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      87,
+      87
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "queued-increase-in-close-admission-a-trader",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-99280 (report #99280) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Queued increase in close admission lets a trader void its own committed close after the pinned price is published",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      610,
+      614
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      344,
+      354
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      825,
+      828
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      846,
+      853
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      357,
+      364
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      100,
+      102
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      437,
+      446
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      255,
+      285
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      240,
+      247
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "an-account-let-a-queued-open-fill",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-99536 (report #99536) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "An account can let a queued open fill or void it after its pinned fill price becomes public",
+  "sites": []
+ },
+ {
+  "id": "committed-but-unexecuted-opens-add-no-lp",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-99589 (report #99589) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Committed but unexecuted opens add no LP liability, so a Junior LP redeems ahead of a known-profitable fill",
+  "sites": [
+   {
+    "file": "TerminalNavBookV2.sol",
+    "lines": [
+     [
+      222,
+      230
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      824,
+      888
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      610,
+      628
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1286,
+      1303
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "queued-zero-value-senior-head-defers-a",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-99756 (report #99756) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Queued zero-value Senior head defers a fundable Junior exit into the frozen fee while a new Junior LP enters",
+  "sites": [
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1147,
+      1155
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      254,
+      254
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1026,
+      1026
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      878,
+      879
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      869,
+      876
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      913,
+      919
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "pending-trading-revenue-is-booked-gross-of",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-99855 (report #99855) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Pending trading revenue is booked gross of trader payouts, letting Junior LPs withdraw the ownerless unassignedAssets reserve",
+  "sites": [
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      624,
+      651
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      604,
+      613
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1787,
+      1792
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolReconcilePlanLib.sol",
+    "lines": [
+     [
+      68,
+      74
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1829,
+      1834
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolPendingPreviewLib.sol",
+    "lines": [
+     [
+      158,
+      188
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "partial-close-netted-a-trader-claim-strips",
+  "files": [
+   "CfdEngineSettlementSidecar.sol"
+  ],
+  "severity": "critical",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-CRITICAL-100087 (report #100087) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Partial close netted against a trader claim strips the residual to one atom above maintenance, liquidatable next block",
+  "sites": [
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      326,
+      332
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      916,
+      921
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      937,
+      937
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      1456,
+      1463
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      741,
+      742
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "closing-leg-of-a-zero-carry-hedged",
+  "files": [
+   "CfdEngine.sol"
+  ],
+  "severity": "high",
+  "win": "temporary-freezing-of-funds-24-hours",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-97590 (report #97590) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Closing one leg of a zero-carry hedged pair latches degraded mode and freezes matured junior LP deposits",
+  "sites": [
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1351,
+      1368
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1043,
+      1049
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/PositionRiskAccountingLib.sol",
+    "lines": [
+     [
+      48,
+      53
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      832,
+      832
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1864,
+      1869
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      851,
+      860
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      658,
+      667
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "permissionless-retrypositionprotectionclose-consumes-latched-state-owner-amend",
+  "files": [
+   "PositionProtectionBook.sol"
+  ],
+  "severity": "high",
+  "win": "temporary-freezing-of-funds-24-hours",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-97592 (report #97592) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Permissionless retryPositionProtectionClose consumes the Latched state before the owner can amend unexecutable close limits",
+  "sites": [
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      662,
+      668
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "interfaces/IPositionProtectionActions.sol",
+    "lines": [
+     [
+      32,
+      37
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      315,
+      328
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      382,
+      406
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      657,
+      680
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderExecutionOrchestrator.sol",
+    "lines": [
+     [
+      10,
+      14
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRecoverySidecar.sol",
+    "lines": [
+     [
+      49,
+      64
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      412,
+      419
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      313,
+      315
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "junior-deposits-at-near-zero-principal-inflate",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "high",
+  "win": "temporary-freezing-of-funds-24-hours",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-97628 (report #97628) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Junior deposits at near-zero principal inflate share supply until the deposit quote overflows and halts LP settlement",
+  "sites": [
+   {
+    "file": "libraries/HousePoolWaterfallAccountingLib.sol",
+    "lines": [
+     [
+      76,
+      76
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      854,
+      856
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      881,
+      884
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      917,
+      917
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      494,
+      498
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      1407,
+      1409
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1046,
+      1048
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      903,
+      907
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "stale-pendingrecapitalizationassets-residual-zeroes-lp-free-assets",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "high",
+  "win": "temporary-freezing-of-funds-24-hours",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-97760 (report #97760) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Stale pendingRecapitalizationAssets residual zeroes LP free assets and makes every settleLpEpoch revert",
+  "sites": [
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      649,
+      651
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1794,
+      1799
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1829,
+      1829
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      842,
+      848
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1727,
+      1727
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1183,
+      1184
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1471,
+      1473
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      571,
+      579
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "repeated-reconcile-a-partial-recapitalization-overwrites-senior",
+  "files": [
+   "libraries/HousePoolPendingPreviewLib.sol"
+  ],
+  "severity": "high",
+  "win": "theft-of-unclaimed-yield",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-97844 (report #97844) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Repeated reconcile after a partial recapitalization overwrites the senior high-water mark and diverts Senior recovery to Junior",
+  "sites": [
+   {
+    "file": "libraries/HousePoolPendingPreviewLib.sol",
+    "lines": [
+     [
+      103,
+      110
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1562,
+      1598
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolReconcilePlanLib.sol",
+    "lines": [
+     [
+      68,
+      68
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolPendingPreviewLib.sol",
+    "lines": [
+     [
+      111,
+      122
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      797,
+      821
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "frozen-window-senior-exit-strands-fee-principal",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "high",
+  "win": "temporary-freezing-of-funds-24-hours",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-97881 (report #97881) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Frozen-window Senior exit strands fee principal on the seed floor and pins Junior withdrawals through the covenant",
+  "sites": [
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1147,
+      1155
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      857,
+      857
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      322,
+      324
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      1630,
+      1636
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1209,
+      1216
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolSeniorCapacityLib.sol",
+    "lines": [
+     [
+      87,
+      89
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1737,
+      1754
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "unbounded-close-vpi-charge-at-small-positive",
+  "files": [
+   "CfdMath.sol"
+  ],
+  "severity": "high",
+  "win": "temporary-freezing-of-funds-24-hours",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-97903 (report #97903) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Unbounded close VPI charge at small positive pool depth empties healthy minority- side accounts",
+  "sites": [
+   {
+    "file": "CfdMath.sol",
+    "lines": [
+     [
+      96,
+      107
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CloseAccountingLib.sol",
+    "lines": [
+     [
+      105,
+      111
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CloseAccountingLib.sol",
+    "lines": [
+     [
+      116,
+      118
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      1111,
+      1133
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      274,
+      276
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdMath.sol",
+    "lines": [
+     [
+      134,
+      138
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      849,
+      850
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "owner-recapitalization-lands-in-ownerless-unassignedassets-bucket",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "high",
+  "win": "permanent-freezing-of-unclaimed-yield",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-97968 (report #97968) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Owner recapitalization lands in the ownerless unassignedAssets bucket after Senior- gap-first reconciliation",
+  "sites": []
+ },
+ {
+  "id": "back-to-back-override-days-freeze-oracle",
+  "files": [
+   "CfdEngine.sol"
+  ],
+  "severity": "high",
+  "win": "temporary-freezing-of-funds-24-hours",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-98416 (report #98416) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Back-to-back override days freeze the oracle past fadMaxStaleness, blocking closes, liquidations and LP settlement",
+  "sites": [
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      140,
+      140
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/MarketCalendarLib.sol",
+    "lines": [
+     [
+      38,
+      53
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/OracleFreshnessPolicyLib.sol",
+    "lines": [
+     [
+      49,
+      83
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      729,
+      755
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      824,
+      833
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      278,
+      281
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      689,
+      706
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineAdmin.sol",
+    "lines": [
+     [
+      207,
+      216
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineAdmin.sol",
+    "lines": [
+     [
+      20,
+      20
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "extra-permissionless-settlement-pass-a-value-round",
+  "files": [
+   "libraries/HousePoolWaterfallAccountingLib.sol"
+  ],
+  "severity": "high",
+  "win": "theft-of-unclaimed-yield",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-HIGH-99735 (report #99735) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Extra permissionless settlement pass over a value round trip shifts Junior principal to impaired Senior",
+  "sites": [
+   {
+    "file": "libraries/HousePoolWaterfallAccountingLib.sol",
+    "lines": [
+     [
+      147,
+      158
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolWaterfallAccountingLib.sol",
+    "lines": [
+     [
+      172,
+      183
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolWaterfallAccountingLib.sol",
+    "lines": [
+     [
+      98,
+      110
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1584,
+      1584
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouter.sol",
+    "lines": [
+     [
+      474,
+      484
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      549,
+      581
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      810,
+      815
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      698,
+      700
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "whole-utc-day-calendar-overrides-cannot-cover",
+  "files": [
+   "libraries/MarketCalendarLib.sol",
+   "CfdEngine.sol",
+   "HousePool.sol"
+  ],
+  "severity": "medium",
+  "win": "temporary-freezing-of-funds-1-hour",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-97601 (report #97601) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Whole-UTC-day calendar overrides cannot cover partial-day Pyth closures, stalling exits and LP redemptions",
+  "sites": []
+ },
+ {
+  "id": "batch-basket-reuse-checks-pyth-feed-newest",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "medium",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-97603 (report #97603) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Batch basket reuse checks every Pyth feed against the newest component time, reverting batches on ordinary payloads",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      624,
+      626
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      262,
+      266
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      1019,
+      1027
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "open-admission-counts-an-open-winner-s",
+  "files": [
+   "libraries/CfdEnginePlanLib.sol"
+  ],
+  "severity": "medium",
+  "win": "unable-to-operate-lack-of-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-97605 (report #97605) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Open admission counts an open winner's marked gain as pool backing, so one same-price close latches degraded mode",
+  "sites": [
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      755,
+      772
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1364,
+      1367
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "self-liquidation-a-liquidatable-trader-skip-frozen",
+  "files": [
+   "libraries/CfdEnginePlanLib.sol",
+   "CfdEngineSettlementSidecar.sol",
+   "CfdEngine.sol"
+  ],
+  "severity": "medium",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-97649 (report #97649) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Self-liquidation lets a liquidatable trader skip the frozen-close spread and execution fee and keep the keeper share",
+  "sites": []
+ },
+ {
+  "id": "skew-reducing-closes-net-vpi-rebate-protocol",
+  "files": [
+   "CfdEngineSettlementSidecar.sol"
+  ],
+  "severity": "medium",
+  "win": "griefing",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-97748 (report #97748) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Skew-reducing closes net the VPI rebate against the protocol execution fee instead of funding it from LP assets",
+  "sites": [
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      498,
+      498
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      1041,
+      1073
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "reversible-mark-to-market-loss-truncates-governance",
+  "files": [
+   "libraries/HousePoolReconcilePlanLib.sol"
+  ],
+  "severity": "medium",
+  "win": "griefing",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-97848 (report #97848) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Reversible mark-to-market loss truncates governance-quarantined unassignedAssets and routes their recovery to LP principal",
+  "sites": [
+   {
+    "file": "libraries/HousePoolReconcilePlanLib.sol",
+    "lines": [
+     [
+      73,
+      81
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolPendingPreviewLib.sol",
+    "lines": [
+     [
+      168,
+      187
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "liquidation-reserve-ratchets-up-on-opens-increases",
+  "files": [
+   "libraries/CfdEnginePlanLib.sol"
+  ],
+  "severity": "medium",
+  "win": "griefing",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-98795 (report #98795) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Liquidation reserve ratchets up on opens and increases, trapping PnL pledge and causing early liquidations and misrouted funds",
+  "sites": [
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      551,
+      555
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      480,
+      484
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "collecting-a-losing-trader-s-pledged-loss",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "medium",
+  "win": "griefing",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-98994 (report #98994) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Collecting a losing trader's pledged loss at zero tranche principal reassigns quarantined unassignedAssets to surviving LP shares",
+  "sites": [
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      836,
+      843
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      646,
+      647
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolReconcilePlanLib.sol",
+    "lines": [
+     [
+      68,
+      74
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "frozen-oracle-liquidation-applies-short-adverse-shift",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "medium",
+  "win": "direct-theft-of-user-funds",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-99422 (report #99422) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Frozen-oracle liquidation applies the SHORT-adverse shift to the capped stored mark, liquidating solvent SHORTs at freeze start",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      531,
+      543
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1475,
+      1476
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      729,
+      729
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "favorable-mark-at-first-post-recapitalization-lp",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "medium",
+  "win": "griefing",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-99501 (report #99501) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Favorable mark at the first post-recapitalization LP settlement strands the recapitalization in unassignedAssets and leaves Senior impaired",
+  "sites": [
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      1584,
+      1598
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolPendingPreviewLib.sol",
+    "lines": [
+     [
+      124,
+      136
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "withdrawing-free-settlement-a-full-close-leaves",
+  "files": [
+   "libraries/CfdEnginePlanLib.sol",
+   "TrancheVault.sol"
+  ],
+  "severity": "medium",
+  "win": "griefing",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-MED-99795 (report #99795) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Withdrawing free settlement before a full close leaves its positive VPI charge uncollectible and waived",
+  "sites": []
+ },
+ {
+  "id": "head-erc-7540-claim-views-return-zero",
+  "files": [
+   "TrancheVault.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97600 (report #97600) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Head-only ERC-7540 claim views return zero for a funded redeem claim behind a planted queue head",
+  "sites": []
+ },
+ {
+  "id": "a-scheduled-treasury-rotation-changes-execution-config",
+  "files": [
+   "OrderLifecycleBook.sol",
+   "CfdTreasury.sol",
+   "OrderRouter.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97602 (report #97602) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "A scheduled treasury rotation changes the execution config hash, letting a third party clear config-pinned orders for their bounties",
+  "sites": []
+ },
+ {
+  "id": "cfdengine-keeps-default-renounceownership-so-a-renounced",
+  "files": [
+   "CfdEngine.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97610 (report #97610) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "CfdEngine keeps the default renounceOwnership(), so a renounced owner leaves degraded mode permanently latched",
+  "sites": []
+ },
+ {
+  "id": "take-profit-stop-loss-creation-reverts-order",
+  "files": [
+   "PositionProtectionBook.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97622 (report #97622) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Take-profit and stop-loss creation reverts after any order fill because the accepted basket lags the Engine mark",
+  "sites": [
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      880,
+      894
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      892,
+      896
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "post-wipe-recapitalization-resets-senior-high-water",
+  "files": [
+   "libraries/HousePoolPendingPreviewLib.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97715 (report #97715) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Post-wipe recapitalization resets the Senior high-water mark and diverts later recovery to wiped Junior shares",
+  "sites": [
+   {
+    "file": "libraries/HousePoolPendingPreviewLib.sol",
+    "lines": [
+     [
+      118,
+      122
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "binding-order-be-cancelled-fill-print-by",
+  "files": [
+   "libraries/CfdEnginePlanLib.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97733 (report #97733) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Binding order can be cancelled after its fill print by withdrawing the free settlement it depends on",
+  "sites": [
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      564,
+      577
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      283,
+      304
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "carry-realized-at-an-increase-order-s",
+  "files": [
+   "router/OrderReservationAccounting.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97833 (report #97833) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Carry realized at an increase order's commit escapes its pinned gross-debit and action-charge limits",
+  "sites": [
+   {
+    "file": "router/OrderReservationAccounting.sol",
+    "lines": [
+     [
+      120,
+      128
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdOrderPolicyEvaluator.sol",
+    "lines": [
+     [
+      65,
+      67
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "executeliquidationbatch-stops-at-index-0-keepers-hold",
+  "files": [
+   "router/OrderLiquidationBatchLogic.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97836 (report #97836) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "executeLiquidationBatch stops at index 0 for keepers that hold an open position",
+  "sites": [
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      761,
+      766
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1331,
+      1338
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "order-execution-shifts-already-capped-basket-price",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97893 (report #97893) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Order execution shifts the already-capped basket price, diverging from the shift- then-cap liquidation path",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      341,
+      342
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      557,
+      558
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "self-triggering-a-take-profit-or-stop",
+  "files": [
+   "CfdEngine.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-97971 (report #97971) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Self-triggering a take-profit or stop-loss collects accrued carry outside the retained close ceilings and receipt",
+  "sites": [
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      483,
+      488
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      611,
+      620
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "lp-epoch-settlement-execution-turns-a-losing",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-98039 (report #98039) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "LP epoch settlement before execution turns a losing committed open into a refunded SOLVENCY_EXCEEDED rejection",
+  "sites": []
+ },
+ {
+  "id": "commit-time-open-preflight-checks-increases-live",
+  "files": [
+   "router/OrderLiquidationBatchLogic.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-98170 (report #98170) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Commit-time open preflight checks increases against the live position, ignoring the account's own queued orders",
+  "sites": [
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      423,
+      432
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "close-order-bounds-checked-commitment-carry-is",
+  "files": [
+   "CfdOrderPolicyEvaluator.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-98200 (report #98200) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Close-order bounds are checked before commitment carry is included, so failure evidence misreports the constraint and actual",
+  "sites": [
+   {
+    "file": "CfdOrderPolicyEvaluator.sol",
+    "lines": [
+     [
+      64,
+      67
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdOrderPolicyEvaluatorBase.sol",
+    "lines": [
+     [
+      489,
+      516
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "withdrawal-health-check-approves-positions-liquidatable-in",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-98575 (report #98575) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Withdrawal health check approves positions that are liquidatable in the same block during frozen oracle windows",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      741,
+      742
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      381,
+      385
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "execution-fee-withheld-on-a-profit-close",
+  "files": [
+   "CfdEngineSettlementSidecar.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-98727 (report #98727) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Execution fee withheld on a profit close stays unattributed in pool custody when free pool cash is short",
+  "sites": [
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      615,
+      616
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      918,
+      923
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "commit-time-open-admission-ignores-adverse-confidence",
+  "files": [
+   "router/OrderLiquidationBatchLogic.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-98762 (report #98762) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Commit-time open admission ignores the adverse confidence shift, so admitted opens fail and forfeit their bounty",
+  "sites": [
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      412,
+      432
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      905,
+      922
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "dust-principal-senior-redemption-removes-more-of",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-98961 (report #98961) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Dust-principal Senior redemption removes more of the high-water mark than the share of tokens redeemed",
+  "sites": [
+   {
+    "file": "libraries/HousePoolWaterfallAccountingLib.sol",
+    "lines": [
+     [
+      119,
+      119
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/HousePoolRedemptionMathLib.sol",
+    "lines": [
+     [
+      45,
+      46
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "zero-gross-debit-bound-makes-a-binding",
+  "files": [
+   "OrderLifecycleBook.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-99392 (report #99392) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Zero gross-debit bound makes a binding close cancellable after its fill price becomes public",
+  "sites": [
+   {
+    "file": "OrderLifecycleBook.sol",
+    "lines": [
+     [
+      335,
+      341
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      879,
+      892
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "assignunassignedassets-credits-junior-principal-senior-tranche-is",
+  "files": [
+   "HousePool.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-99470 (report #99470) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "assignUnassignedAssets credits junior principal while the senior tranche is below its high-water mark",
+  "sites": [
+   {
+    "file": "libraries/HousePoolTrancheGateLib.sol",
+    "lines": [
+     [
+      36,
+      38
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      698,
+      700
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "close-commitment-validates-queued-projection-in-router",
+  "files": [
+   "router/OrderLiquidationBatchLogic.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-99551 (report #99551) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Close commitment validates against the queued projection in the Router but the live position in the Engine",
+  "sites": [
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      351,
+      354
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "libraries/CloseCommitmentLib.sol",
+    "lines": [
+     [
+      36,
+      51
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "an-order-committed-live-executed-oracle-freeze",
+  "files": [
+   "PletherOracle.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-99602 (report #99602) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "An order committed live and executed after the oracle freeze settles at a mark older than its commit",
+  "sites": [
+   {
+    "file": "PletherOracle.sol",
+    "lines": [
+     [
+      733,
+      734
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      447,
+      452
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "queued-unfillable-close-a-dust-partial-close",
+  "files": [
+   "router/OrderLiquidationBatchLogic.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-99663 (report #99663) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Queued unfillable close lets a dust partial close bypass the minOpenNotionalAssets floor",
+  "sites": [
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      359,
+      364
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      384,
+      391
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "protection-attached-to-an-open-order-goes",
+  "files": [
+   "PositionProtectionBook.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-99931 (report #99931) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Protection attached to an open order goes live already triggered when the fill gaps past a trigger",
+  "sites": [
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      229,
+      230
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      596,
+      604
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ },
+ {
+  "id": "partial-close-a-cash-capped-vpi-rebate",
+  "files": [
+   "libraries/CfdEnginePlanLib.sol"
+  ],
+  "severity": "low",
+  "win": "contract-fails-to-deliver-promised-returns",
+  "source": "Immunefi Audit Comp | Plether (2026-11) \u2014 IMM-SC-LOW-99933 (report #99933) \u2014 https://github.com/immunefi-team/Past-Audit-Competitions/tree/main/plether",
+  "notes": "Partial close with a cash-capped VPI rebate erases carry debt that accrued after commitment",
+  "sites": [
+   {
+    "file": "libraries/CfdEnginePlanLib.sol",
+    "lines": [
+     [
+      1041,
+      1044
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1313,
+      1318
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      402,
+      425
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "OrderRouterExecutionSidecar.sol",
+    "lines": [
+     [
+      246,
+      270
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      846,
+      858
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "TrancheVault.sol",
+    "lines": [
+     [
+      1285,
+      1311
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "HousePool.sol",
+    "lines": [
+     [
+      480,
+      480
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngineSettlementSidecar.sol",
+    "lines": [
+     [
+      255,
+      305
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "interfaces/IProtocolViews.sol",
+    "lines": [
+     [
+      9,
+      15
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "MarginClearinghouse.sol",
+    "lines": [
+     [
+      348,
+      353
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "PositionProtectionBook.sol",
+    "lines": [
+     [
+      137,
+      154
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "router/OrderLiquidationBatchLogic.sol",
+    "lines": [
+     [
+      556,
+      559
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   },
+   {
+    "file": "CfdEngine.sol",
+    "lines": [
+     [
+      1421,
+      1432
+     ]
+    ],
+    "kind": "",
+    "function": ""
+   }
+  ]
+ }
+]
