@@ -15,8 +15,11 @@
 #                       (development fast path; CI always reconstructs from the canary data)
 #   STRIP / TARGET_DIR — patch application layout (defaults: 3 / lib/target, the PoC
 #                       workspace layout; use 1 / . for a full target clone)
-#   SUBDIR            — the in-repo subtree materialized as the workspace target
-#                       (default: canary.json's target_subdir, else barretenberg/sol)
+#   SUBDIR            — the in-repo subtree(s) materialized into the workspace:
+#                       a space-separated list; the first becomes the audit target
+#                       (TARGET_DIR), the rest land at lib/<basename> (e.g. plether:
+#                       "packages/perps packages/shared"; default: canary.json's
+#                       target_subdir, else barretenberg/sol)
 #
 # Reconstruction (no workspace given): assemble a fresh Foundry workspace from the canary's
 # reference/ files — the target subtree at lib/target (sparse, blob-filtered fetch of the
@@ -54,11 +57,22 @@ if [ -z "$WORK" ]; then
     FULL=$(mktemp -d /tmp/canary-target-XXXX)
     git init -q "$FULL"
     git -C "$FULL" remote add origin "$REPO"
-    git -C "$FULL" sparse-checkout set "$SUBDIR"
+    git -C "$FULL" sparse-checkout set $SUBDIR
     git -C "$FULL" fetch -q --depth=1 --filter=blob:none origin "$SNAPSHOT"
     git -C "$FULL" checkout -q --detach FETCH_HEAD
-    mkdir -p "$WORK/lib/target"
-    cp -r "$FULL/$SUBDIR/." "$WORK/lib/target/"
+    # SUBDIR may list several repo subtrees: the first is the audit target
+    # (→ TARGET_DIR), the rest land at lib/<basename> (e.g. plether's packages/shared).
+    FIRST=1
+    for SD in $SUBDIR; do
+        if [ "$FIRST" = 1 ]; then
+            DEST="$WORK/$TARGET_DIR"
+            FIRST=0
+        else
+            DEST="$WORK/lib/$(basename "$SD")"
+        fi
+        mkdir -p "$DEST"
+        cp -r "$FULL/$SD/." "$DEST/"
+    done
 
     # every dependency declared in the reference foundry.toml (forge-std, OpenZeppelin, …)
     python3 - "$WORK/foundry.toml" <<'EOF' | while read -r DEP_NAME DEP_GIT DEP_REV DEP_VER; do

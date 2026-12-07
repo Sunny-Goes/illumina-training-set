@@ -50,6 +50,36 @@ recorded here when run.
 Entangled fixes merge per D23/AUTHORING §4; every certified bug passes `ci/certify.sh` and the
 full specificity matrix before the wave closes.
 
+## Workspace recipe (verified 2026-12-07)
+
+Spike proven end-to-end: manual workspace build + smoke test, then the full `ci/certify.sh`
+reconstruction path (multi-subdir fetch, dependency fetch, both counterfactual replay legs) —
+65s total per bug on this machine; a cold `forge build` of the target is ~28s.
+
+- **Layout**: `lib/target/` = `packages/perps` subtree (the audit target; patch application maps
+  `a/packages/perps/src/…` --strip 3 → `src/…` under it), `lib/shared/` = `packages/shared`
+  (perps imports `@plether/shared/` — `interfaces/IPyth.sol`, `libraries/DecimalConstants.sol`).
+  `ci/certify.sh` supports this via `SUBDIR="packages/perps packages/shared"` (first entry →
+  `TARGET_DIR`, rest → `lib/<basename>`).
+- **Dependencies** (from the snapshot's `foundry.lock`; soldeer-pinned in the reference
+  `foundry.toml`):
+  - `forge-std` v1.12.0 @ `7117c90c8cf6c68e5acce4f09a6b24715cea4de6`
+  - `openzeppelin-contracts` v5.5.0 @ `fcbae5394ae8ad52d8e580a3477db99814b9d565`
+  - **not** morpho-blue (declared in the repo's lib/ but imported nowhere in perps/src or
+    perps/test — checked), not halmos-cheatcodes (formal-verification only).
+- **Compiler**: solc 0.8.35 (the snapshot's pin; upstream's 0.8.39 bump is post-snapshot),
+  `optimizer_runs = 200`, `via_ir = true`.
+- **Remappings** (reference `foundry.toml`):
+  `forge-std/=dependencies/forge-std-1.12.0/src/`,
+  `@openzeppelin/contracts/=dependencies/openzeppelin-contracts-5.5.0/contracts/`,
+  `@plether/perps/=lib/target/src/`, `@plether/shared/=lib/shared/src/`,
+  `@plether/test-utils/=lib/shared/test-support/`.
+- **Mocks on tap**: `packages/shared/test-support/` carries `MockPyth.sol`, `MockToken.sol`,
+  `MockUSDC.sol`, `MockOracle.sol`, `ArbitrumForkSupport.sol` — the oracle/token drivers the
+  reference PoCs need (price pushes, funding); linked and exercised in the spike.
+- **Timeout note**: default replay timeouts (900s) are comfortable — a full reconstruct +
+  double replay is ~65s warm, dominated by the shallow fetches.
+
 ## Certification results
 
 Pending — recorded here per wave.
