@@ -114,20 +114,20 @@
   },
   {
     "id": "junior-redemption-against-uncollected-pnl-pledge",
-    "files": ["TerminalNavBookV2.sol", "libraries/HousePoolAccountingLib.sol", "OrderRouter.sol", "CfdMath.sol", "HousePool.sol", "PletherOracle.sol", "OrderRouterExecutionSidecar.sol", "CfdEngine.sol"],
+    "files": ["PletherOracle.sol", "TerminalNavBookV2.sol", "libraries/HousePoolAccountingLib.sol", "HousePool.sol"],
     "severity": "critical",
     "win": "direct-theft-of-user-funds",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-CRITICAL-97677, primary report #97677 (@Omisanin0) — https://reports.immunefi.com/plether/97677-sc-critical-uncollected-flat-short-receivable-is-paid-from-the-other-junior-s-cash",
-    "notes": "Junior redemption funded in cash against an uncollected flat-short PnL pledge drains remaining junior LPs.",
+    "notes": "Junior redemption funded in cash against an uncollected flat-short PnL pledge drains remaining junior LPs. Fix: PR #175 (floor historical order fills at lastPoolReconcilePublishTime, merged 2026-12-07), rebased onto the snapshot: two hunk conflicts resolved; the PR-154-era minOrderSettlementDelay reads as the snapshot's fixed +1 delay; certified 2026-12-08.",
+    "fix": "fixes/junior-redemption-against-uncollected-pnl-pledge.patch",
+    "reference_poc": "reference/junior-redemption-against-uncollected-pnl-pledge",
     "sites": [
-      {"file": "CfdMath.sol", "lines": [[76, 90]], "kind": "report-cited", "function": ""},
-      {"file": "TerminalNavBookV2.sol", "lines": [[433, 434], [592, 598]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/HousePoolAccountingLib.sol", "lines": [[46, 55], [60, 78]], "kind": "report-cited", "function": ""},
-      {"file": "HousePool.sol", "lines": [[1005, 1008]], "kind": "report-cited", "function": ""},
-      {"file": "PletherOracle.sol", "lines": [[610, 616]], "kind": "report-cited", "function": ""},
-      {"file": "OrderRouterExecutionSidecar.sol", "lines": [[1053, 1061]], "kind": "report-cited", "function": ""},
-      {"file": "CfdEngine.sol", "lines": [[1146, 1154]], "kind": "report-cited", "function": ""},
-      {"file": "OrderRouter.sol", "lines": [[240, 247], [479, 484]], "kind": "report-cited", "function": ""}
+      {"file": "PletherOracle.sol", "lines": [[68, 73]], "kind": "modified", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[525, 530]], "kind": "modified", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[607, 617]], "kind": "modified", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[978, 983]], "kind": "modified", "function": ""},
+      {"file": "PletherOracle.sol", "lines": [[990, 995]], "kind": "modified", "function": ""},
+      {"file": "interfaces/IPletherOracle.sol", "lines": [[459, 464]], "kind": "modified", "function": ""}
     ]
   },
   {

@@ -1,0 +1,82 @@
+diff --git a/packages/perps/src/PletherOracle.sol b/packages/perps/src/PletherOracle.sol
+index 6dc346c..2714b8f 100644
+--- a/packages/perps/src/PletherOracle.sol
++++ b/packages/perps/src/PletherOracle.sol
+@@ -68,6 +68,8 @@ contract PletherOracle is IPletherOracle, ReentrancyGuardTransient {
+     PythStructs.Price[] private _acceptedPrices;
+     BasketPrice private _acceptedBasket;
+     bool public hasAcceptedBasket;
++    /// @inheritdoc IPletherOracle
++    uint64 public override lastPoolReconcilePublishTime;
+ 
+     /// @notice Maximum live order-execution and mark-refresh component age, in seconds.
+     /// @dev Also bounds component publish-time divergence for current live order, mark, and PoolReconcile baskets.
+@@ -525,6 +527,12 @@ contract PletherOracle is IPletherOracle, ReentrancyGuardTransient {
+         PolicySnapshot memory policy = _policyForMode(mode);
+         BasketPrice memory basket = _resolveCurrentBasket(pythUpdateData, mode, policy);
+         snapshot = _snapshotFromBasket(basket, policy, true);
++        if (
++            mode == PriceMode.PoolReconcile && !policy.oracleFrozen
++                && snapshot.publishTime > lastPoolReconcilePublishTime
++        ) {
++            lastPoolReconcilePublishTime = snapshot.publishTime;
++        }
+         _refundExcess(refundRecipient, basket.pythFee);
+     }
+ 
+@@ -607,11 +615,11 @@ contract PletherOracle is IPletherOracle, ReentrancyGuardTransient {
+             revert PletherOracle__InsufficientFee(msg.value, executionFunding);
+         }
+ 
+-        uint64 minPublishTime = request.commitTime + 1;
++        uint256 minPublishTime = _historicalMinPublishTime(request.commitTime);
+         uint256 settlementDeadline = uint256(request.commitTime) + orderSettlementWindow;
+         uint64 maxPublishTime = uint64(settlementDeadline < block.timestamp ? settlementDeadline : block.timestamp);
+         try pyth.parsePriceFeedUpdatesUnique{value: pythFee}(
+-            pythUpdateData, pythFeedIds, minPublishTime, maxPublishTime
++            pythUpdateData, pythFeedIds, uint64(minPublishTime), maxPublishTime
+         ) returns (
+             PythStructs.PriceFeed[] memory parsedFeeds
+         ) {
+@@ -978,6 +986,7 @@ contract PletherOracle is IPletherOracle, ReentrancyGuardTransient {
+         if (!cache.hasHistoricalBasket) {
+             return false;
+         }
++        uint256 minPublishTime = _historicalMinPublishTime(commitTime);
+         if (
+             commitTime < cache.minReusableCommitTime || commitTime >= cache.oldestPublishTime
+                 || commitTime >= cache.publishTime
+@@ -990,6 +999,16 @@ contract PletherOracle is IPletherOracle, ReentrancyGuardTransient {
+         return uint256(cache.publishTime) <= uint256(commitTime) + orderSettlementWindow;
+     }
+ 
++    function _historicalMinPublishTime(
++        uint64 commitTime
++    ) internal view returns (uint256 minPublishTime) {
++        minPublishTime = uint256(commitTime) + 1; // the snapshot's fixed 1-tick settlement delay (pre-PR-154's configurable minOrderSettlementDelay, default 1)
++        uint256 reconcileFloor = lastPoolReconcilePublishTime;
++        if (reconcileFloor > minPublishTime) {
++            minPublishTime = reconcileFloor;
++        }
++    }
++
+     /// @dev Live PoolReconcile uses the order divergence limit independently of its Engine/HousePool age limit.
+     ///      Historical order parsing uses `maxComponentPublishTimeDivergence` instead.
+     function _maxPublishTimeDivergence(
+diff --git a/packages/perps/src/interfaces/IPletherOracle.sol b/packages/perps/src/interfaces/IPletherOracle.sol
+index 9b5ed89..f4aba10 100644
+--- a/packages/perps/src/interfaces/IPletherOracle.sol
++++ b/packages/perps/src/interfaces/IPletherOracle.sol
+@@ -459,6 +459,12 @@ interface IPletherOracle {
+     /// @return Aggregate-confidence multiplier in basis points.
+     function adverseConfidenceMultiplierBps() external view returns (uint256);
+ 
++    /// @notice Returns the newest component publish time accepted by a live `PoolReconcile` update.
++    /// @dev Live historical order fills are floored at this timestamp so orders committed before an LP epoch
++    ///      settlement cannot execute on an oracle tick older than the mark that settled the pool.
++    /// @return Publish timestamp in Unix seconds, or zero before any live `PoolReconcile` update.
++    function lastPoolReconcilePublishTime() external view returns (uint64);
++
+     /// @notice Returns the engine used for cap, side, and calendar state.
+     /// @return Configured perps engine.
+     function engine() external view returns (ICfdEngineCore);
