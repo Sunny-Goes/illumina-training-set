@@ -758,19 +758,20 @@
   },
   {
     "id": "back-to-back-override-days-freeze-oracle",
-    "files": ["CfdEngine.sol", "CfdEngineAdmin.sol", "libraries/MarketCalendarLib.sol", "libraries/OracleFreshnessPolicyLib.sol", "PletherOracle.sol", "HousePool.sol", "CfdEngineSettlementSidecar.sol"],
+    "files": ["CfdEngine.sol", "CfdEngineAdmin.sol"],
     "severity": "high",
     "win": "temporary-freezing-of-funds-24-hours",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-HIGH-98416, primary report #98416 (@Magnum) — https://reports.immunefi.com/plether/98416-sc-high-calendar-override-days-adjacent-to-the-weekend-exceed-fadmaxstaleness-frozen-closes-liquidations-lp-epoch-settlement-and-withdrawals-revert-for-3-24-h-temporary-freezing-of-funds",
-    "notes": "Back-to-back override days freeze the oracle past fadMaxStaleness, blocking closes, liquidations and LP settlement.",
+    "notes": "Back-to-back override days freeze the oracle past fadMaxStaleness, blocking closes, liquidations and LP settlement. Fix: snapshot-native port of PR #178 (bound frozen windows below fadMaxStaleness, merged 2026-12-07): the PR removes the legacy override-day calendar in favour of scheduled closures absent at the snapshot, so the patch keeps the override-day calendar and bounds contiguous override-day/weekend frozen spans at MAX_FROZEN_WINDOW (4 days) in proposeCalendarConfig, enforces MIN_FAD_MAX_STALENESS (5 days) in proposeFreshnessConfig, and raises the engine default fadMaxStaleness to 5 days. Certified 2026-12-08.",
+    "fix": "fixes/back-to-back-override-days-freeze-oracle.patch",
+    "reference_poc": "reference/back-to-back-override-days-freeze-oracle",
     "sites": [
-      {"file": "CfdEngine.sol", "lines": [[140, 140], [689, 706]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/MarketCalendarLib.sol", "lines": [[38, 53]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/OracleFreshnessPolicyLib.sol", "lines": [[49, 83]], "kind": "report-cited", "function": ""},
-      {"file": "PletherOracle.sol", "lines": [[729, 755]], "kind": "report-cited", "function": ""},
-      {"file": "HousePool.sol", "lines": [[824, 833]], "kind": "report-cited", "function": ""},
-      {"file": "CfdEngineSettlementSidecar.sol", "lines": [[278, 281]], "kind": "report-cited", "function": ""},
-      {"file": "CfdEngineAdmin.sol", "lines": [[20, 20], [207, 216]], "kind": "report-cited", "function": ""}
+      {"file": "CfdEngine.sol", "lines": [[140, 140]], "kind": "modified", "function": ""},
+      {"file": "CfdEngineAdmin.sol", "lines": [[24, 24]], "kind": "modified", "function": ""},
+      {"file": "CfdEngineAdmin.sol", "lines": [[54, 55]], "kind": "modified", "function": ""},
+      {"file": "CfdEngineAdmin.sol", "lines": [[155, 168]], "kind": "modified", "function": "proposeCalendarConfig"},
+      {"file": "CfdEngineAdmin.sol", "lines": [[207, 216]], "kind": "modified", "function": "proposeFreshnessConfig"},
+      {"file": "CfdEngineAdmin.sol", "lines": [[241, 250]], "kind": "modified", "function": "_requireTimelockReady"}
     ]
   },
   {

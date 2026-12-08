@@ -1,0 +1,167 @@
+diff --git a/packages/perps/src/CfdEngine.sol b/packages/perps/src/CfdEngine.sol
+index 8e76488..1574875 100644
+--- a/packages/perps/src/CfdEngine.sol
++++ b/packages/perps/src/CfdEngine.sol
+@@ -137,7 +137,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+     mapping(uint256 => bool) public fadDayOverrides;
+     uint256[] private _fadOverrideDays;
+     /// @notice Maximum accepted mark age during an oracle-frozen window, in seconds.
+-    uint256 public fadMaxStaleness = 3 days;
++    uint256 public fadMaxStaleness = 5 days;
+     /// @notice Look-ahead interval before an override day during which FAD restrictions begin, in seconds.
+     uint256 public fadRunwaySeconds = 1 hours;
+     /// @notice Engine component of the live cached-mark age limit, in seconds.
+diff --git a/packages/perps/src/CfdEngineAdmin.sol b/packages/perps/src/CfdEngineAdmin.sol
+index 7a10467..eccca29 100644
+--- a/packages/perps/src/CfdEngineAdmin.sol
++++ b/packages/perps/src/CfdEngineAdmin.sol
+@@ -22,6 +22,10 @@ contract CfdEngineAdmin is Ownable2Step {
+     uint256 public constant MAX_FROZEN_CLOSE_SPREAD_BPS = 1000;
+     /// @notice Maximum protected settlement buffer, in basis points (10%).
+     uint256 public constant MAX_SETTLEMENT_BUFFER_BPS = 1000;
++    /// @notice Maximum contiguous frozen span (override days merged with recurring weekends), in seconds.
++    uint256 public constant MAX_FROZEN_WINDOW = 4 days;
++    /// @notice Minimum oracle-frozen mark staleness limit, in seconds (leaves >= 24 h headroom above `MAX_FROZEN_WINDOW`).
++    uint256 public constant MIN_FAD_MAX_STALENESS = 5 days;
+ 
+     /// @notice Engine host that receives finalized configuration.
+     ICfdEngineAdminHost public immutable engine;
+@@ -50,8 +54,12 @@ contract CfdEngineAdmin is Ownable2Step {
+     error CfdEngineAdmin__TimelockNotReady();
+     /// @notice Thrown when either proposed freshness duration is zero.
+     error CfdEngineAdmin__ZeroStaleness();
++    /// @notice Thrown when proposed `fadMaxStaleness` is below `MIN_FAD_MAX_STALENESS`.
++    error CfdEngineAdmin__FrozenStalenessTooShort(uint256 fadMaxStaleness, uint256 minRequired);
+     /// @notice Thrown when the proposed pre-FAD runway exceeds 24 hours.
+     error CfdEngineAdmin__RunwayTooLong();
++    /// @notice Thrown when a contiguous override-day/weekend frozen span exceeds `MAX_FROZEN_WINDOW`.
++    error CfdEngineAdmin__FrozenWindowTooLong(uint256 duration, uint256 maxAllowed);
+     /// @notice Thrown when a risk parameter, frozen-close spread, or settlement buffer violates accepted bounds.
+     error CfdEngineAdmin__InvalidRiskParams();
+     /// @notice Thrown when the execution fee is zero or exceeds 10,000 basis points.
+@@ -147,10 +155,11 @@ contract CfdEngineAdmin is Ownable2Step {
+     }
+ 
+     /// @notice Stages a complete replacement set of FAD calendar overrides and a pre-day runway.
+-    /// @dev Callable only by the current owner. Replaces any pending calendar proposal and resets its delay. Only the
+-    ///      runway is validated: it may be 0..86,400 seconds inclusive, while timestamps may be arbitrary. On engine
+-    ///      application, timestamps are floored to UTC day numbers and duplicates are ignored; configured days activate
+-    ///      both FAD and oracle-frozen mode for that day, while the runway only extends FAD before a configured day.
++    /// @dev Callable only by the current owner. Replaces any pending calendar proposal and resets its delay. The
++    ///      runway may be 0..86,400 seconds inclusive. Override days may be arbitrary timestamps; on engine
++    ///      application they are floored to UTC day numbers and duplicates are ignored. No contiguous frozen span of
++    ///      override days merged with the recurring weekend may exceed `MAX_FROZEN_WINDOW`, so no accepted calendar
++    ///      can freeze the oracle longer than `MIN_FAD_MAX_STALENESS` with at least 24 hours of headroom.
+     /// @param config Full FAD timestamp replacement and runway duration to stage.
+     function proposeCalendarConfig(
+         ICfdEngineAdminHost.EngineCalendarConfig calldata config
+@@ -158,6 +167,47 @@ contract CfdEngineAdmin is Ownable2Step {
+         if (config.fadRunwaySeconds > 24 hours) {
+             revert CfdEngineAdmin__RunwayTooLong();
+         }
++        // Reject calendars whose contiguous frozen span (override days merged with the recurring weekend) exceeds
++        // `MAX_FROZEN_WINDOW`, keeping every accepted calendar at least 24 hours inside the freshness floor.
++        uint256 overrideCount = config.fadDayTimestamps.length;
++        if (overrideCount > 0) {
++            uint256[] memory overrideDays = new uint256[](overrideCount);
++            for (uint256 i; i < overrideCount; ++i) {
++                overrideDays[i] = config.fadDayTimestamps[i] / 86_400;
++            }
++            // Insertion sort; owner-only proposal path with small arrays.
++            for (uint256 i = 1; i < overrideCount; ++i) {
++                uint256 key = overrideDays[i];
++                uint256 j = i;
++                while (j > 0 && overrideDays[j - 1] > key) {
++                    overrideDays[j] = overrideDays[j - 1];
++                    --j;
++                }
++                overrideDays[j] = key;
++            }
++            uint256 runStart;
++            uint256 runEnd;
++            bool hasRun;
++            uint256 previousDay;
++            for (uint256 i; i < overrideCount; ++i) {
++                uint256 day = overrideDays[i];
++                if (i > 0 && day == previousDay) {
++                    continue; // duplicate normalized days are ignored by the engine; ignore them here too
++                }
++                previousDay = day;
++                (uint256 start, uint256 end) = _expandWithWeekends(day * 86_400, (day + 1) * 86_400);
++                if (!hasRun || start > runEnd) {
++                    runStart = start;
++                    runEnd = end;
++                    hasRun = true;
++                } else if (end > runEnd) {
++                    runEnd = end;
++                }
++                if (runEnd - runStart > MAX_FROZEN_WINDOW) {
++                    revert CfdEngineAdmin__FrozenWindowTooLong(runEnd - runStart, MAX_FROZEN_WINDOW);
++                }
++            }
++        }
+         delete _pendingCalendarConfig.fadDayTimestamps;
+         _pendingCalendarConfig.fadDayTimestamps = config.fadDayTimestamps;
+         _pendingCalendarConfig.fadRunwaySeconds = config.fadRunwaySeconds;
+@@ -200,9 +250,10 @@ contract CfdEngineAdmin is Ownable2Step {
+ 
+     /// @notice Validates and stages oracle-frozen and live cached-mark freshness limits.
+     /// @dev Callable only by the current owner. Replaces any pending freshness proposal and resets its delay. Both limits
+-    ///      must be nonzero seconds, with no admin-side maximum. `fadMaxStaleness` applies when the oracle is frozen, not
+-    ///      throughout the entire FAD window. The live engine limit caps HousePool reconcile freshness and is combined
+-    ///      with the pool limit by taking the tighter nonzero duration; router execution limits are configured separately.
++    ///      must be nonzero seconds, with `fadMaxStaleness >= MIN_FAD_MAX_STALENESS` and no admin-side maximum.
++    ///      `fadMaxStaleness` applies when the oracle is frozen, not throughout the entire FAD window. The live engine
++    ///      limit caps HousePool reconcile freshness and is combined with the pool limit by taking the tighter nonzero
++    ///      duration; router execution limits are configured separately.
+     /// @param config Frozen-market and live engine freshness durations to validate and stage.
+     function proposeFreshnessConfig(
+         ICfdEngineAdminHost.EngineFreshnessConfig calldata config
+@@ -210,6 +261,9 @@ contract CfdEngineAdmin is Ownable2Step {
+         if (config.fadMaxStaleness == 0 || config.engineMarkStalenessLimit == 0) {
+             revert CfdEngineAdmin__ZeroStaleness();
+         }
++        if (config.fadMaxStaleness < MIN_FAD_MAX_STALENESS) {
++            revert CfdEngineAdmin__FrozenStalenessTooShort(config.fadMaxStaleness, MIN_FAD_MAX_STALENESS);
++        }
+         pendingFreshnessConfig = config;
+         freshnessConfigActivationTime = block.timestamp + TIMELOCK_DELAY;
+         emit FreshnessConfigProposed(config, freshnessConfigActivationTime);
+@@ -249,6 +303,37 @@ contract CfdEngineAdmin is Ownable2Step {
+         }
+     }
+ 
++    /// @dev Expands a closure to include any overlapping or touching recurring weekend using the conservative
++    ///      `[Fri 21:00 UTC, Sun 22:00 UTC]` envelope so no DST math or sorting is needed.
++    function _expandWithWeekends(
++        uint256 start,
++        uint256 end
++    ) private pure returns (uint256 expandedStart, uint256 expandedEnd) {
++        uint256 sDay = start / 1 days;
++        uint256 sDow = (sDay + 4) % 7;
++        if (sDow == 5 && start >= sDay * 1 days + 21 hours) {
++            expandedStart = sDay * 1 days + 21 hours;
++        } else if (sDow == 6) {
++            expandedStart = (sDay - 1) * 1 days + 21 hours;
++        } else if (sDow == 0 && start <= sDay * 1 days + 22 hours) {
++            expandedStart = (sDay - 2) * 1 days + 21 hours;
++        } else {
++            expandedStart = start;
++        }
++
++        uint256 eDay = end / 1 days;
++        uint256 eDow = (eDay + 4) % 7;
++        if (eDow == 5 && end >= eDay * 1 days + 21 hours) {
++            expandedEnd = (eDay + 2) * 1 days + 22 hours;
++        } else if (eDow == 6) {
++            expandedEnd = (eDay + 1) * 1 days + 22 hours;
++        } else if (eDow == 0 && end < eDay * 1 days + 22 hours) {
++            expandedEnd = eDay * 1 days + 22 hours;
++        } else {
++            expandedEnd = end;
++        }
++    }
++
+     /// @notice Validates the risk-parameter bounds enforced at proposal time.
+     /// @param riskParams_ Proposed VPI, skew, margin, carry, and bounty configuration.
+     function _validateRiskParams(
