@@ -1,0 +1,13 @@
+{
+  "id": "plether-perps-v2",
+  "pack": "plether",
+  "target": "plether-v2",
+  "snapshot_sha": "a82d4fefb02768e5b3bddcc97dee371eee24fea8",
+  "target_subdir": "packages",
+  "links": [
+    "https://github.com/Plether-Fi/plether-core",
+    "https://github.com/immunefi-team/audit-comp-plether",
+    "https://immunefi.com/audit-competition/plether/information/"
+  ],
+  "notes": "Historical canary from the Plether Perps v2 Immunefi audit competition (finished 2026-11-16). 22 of 63 findings certified (the criticals and highs with a merged upstream fix); the rest are recorded without fix patches or reference PoCs — see README.md. Certification fetches packages/ (target_subdir) from the upstream repo at the pin; patches apply with -p2."
+}

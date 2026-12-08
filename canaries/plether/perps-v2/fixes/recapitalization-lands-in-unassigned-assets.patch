@@ -1,0 +1,606 @@
+diff --git a/packages/perps/src/HousePool.sol b/packages/perps/src/HousePool.sol
+index fceb093d..dd878679 100644
+--- a/packages/perps/src/HousePool.sol
++++ b/packages/perps/src/HousePool.sol
+@@ -18,7 +18,6 @@ import {ITrancheVaultBootstrap} from "@plether/perps/interfaces/ITrancheVaultBoo
+ import {HousePoolAccountingLib} from "@plether/perps/libraries/HousePoolAccountingLib.sol";
+ import {HousePoolFreshnessLib} from "@plether/perps/libraries/HousePoolFreshnessLib.sol";
+ import {HousePoolPendingPreviewLib} from "@plether/perps/libraries/HousePoolPendingPreviewLib.sol";
+-import {HousePoolReconcilePlanLib} from "@plether/perps/libraries/HousePoolReconcilePlanLib.sol";
+ import {HousePoolSeedLifecycleLib} from "@plether/perps/libraries/HousePoolSeedLifecycleLib.sol";
+ import {HousePoolSeniorCapacityLib} from "@plether/perps/libraries/HousePoolSeniorCapacityLib.sol";
+ import {HousePoolTrancheGateLib} from "@plether/perps/libraries/HousePoolTrancheGateLib.sol";
+@@ -159,6 +158,12 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+     uint256 public pendingRecapitalizationAssets;
+     /// @notice Unsettled claimant trading revenue reserved from withdrawals (6-decimal settlement token).
+     uint256 public pendingTradingRevenueAssets;
++    /// @dev Claimant inflows queued since the last reconcile that applied any pending value. This lets a fresh
++    ///      receipt fund its first allocation without reserving value already assigned on a later reconcile.
++    uint256 internal freshlyQueuedClaimantAssets;
++    /// @dev Pool payouts since the last reconcile, bounded by pending claimant intent. A fresh canonical snapshot
++    ///      decides whether that payout actually consumed backing for a pending claimant bucket.
++    uint256 internal pendingClaimantPayoutDebitAssets;
+     /// @notice Accepted senior delayed-deposit assets not yet cancelled or finalized (6-decimal settlement token).
+     uint256 public override reservedSeniorDepositAssets;
+     /// @notice Explicit terminal LP deficit captured by the most recent mark-fresh reconcile (6-decimal settlement token).
+@@ -610,6 +615,11 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         }
+         accountedAssets -= amount;
+         settlementToken.safeTransfer(recipient, amount);
++        // The Engine may still be inside a terminal-book mutation. Defer ownership clipping until the next stable
++        // reconcile; physical cash alone omits collectible receivables that may still back claimant intent.
++        pendingClaimantPayoutDebitAssets += _min(
++            amount, _pendingClaimantBucketAssets() - pendingClaimantPayoutDebitAssets
++        );
+     }
+ 
+     /// @notice Records claimant-owned value into the tranche claimant path.
+@@ -643,8 +653,10 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+ 
+         if (kind == IHousePool.ClaimantInflowKind.Recapitalization) {
+             _recordPendingClaimantInflow(kind, amount);
++            freshlyQueuedClaimantAssets += amount;
+         } else if (seniorPrincipal + juniorPrincipal == 0) {
+             _recordPendingClaimantInflow(kind, amount);
++            freshlyQueuedClaimantAssets += amount;
+         }
+ 
+         emit ClaimantInflowAccounted(msg.sender, kind, cashMode, amount);
+@@ -1559,43 +1571,38 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         uint256 couponElapsed =
+             block.timestamp > lastSeniorCouponCheckpointTime ? block.timestamp - lastSeniorCouponCheckpointTime : 0;
+         bool markFresh = _markIsFreshForReconcile(accountingSnapshot, statusSnapshot);
++        bool markValid =
++            markFresh && (!accountingSnapshot.hasOpenPositions || statusSnapshot.lastMarkTime <= block.timestamp);
+         HousePoolAccountingLib.ReconcileSnapshot memory reconcileSnapshot =
+             HousePoolAccountingLib.buildReconcileSnapshot(accountingSnapshot);
+         HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets = _getPendingClaimantBuckets();
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets =
+-            _settleablePendingClaimantBuckets(reconcileSnapshot, claimantBuckets);
+-        bool allowRevenueContinuation = seniorPrincipal + juniorPrincipal != 0;
+-        HousePoolReconcilePlanLib.ReconcilePlan memory plan = HousePoolReconcilePlanLib.planReconcile(
+-            _currentPendingAccountingState(),
+-            reconcileSnapshot,
+-            _pendingClaimantBucketAssets(settleableClaimantBuckets),
+-            poolConfig.seniorRateBps,
+-            couponElapsed,
+-            markFresh
+-        );
+-        // Nonpending equity can restore seeded LP principal before the queued revenue is routed.
+-        allowRevenueContinuation = allowRevenueContinuation
+-            || plan.state.waterfall.seniorPrincipal + plan.state.waterfall.juniorPrincipal != 0;
++        (
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets,
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory remainingClaimantBuckets
++        ) = _resolvePendingClaimantBuckets(reconcileSnapshot, claimantBuckets, markValid);
++        HousePoolPendingPreviewLib.PendingAccountingState memory nextState =
++            _previewPendingAccountingState(reconcileSnapshot, settleableClaimantBuckets, couponElapsed, markFresh);
+ 
+         if (couponElapsed > 0) {
+             lastSeniorCouponCheckpointTime = block.timestamp;
+         }
+ 
+-        _setWaterfallState(plan.state.waterfall);
+-        unassignedAssets = plan.state.unassignedAssets;
++        _setWaterfallState(nextState.waterfall);
++        unassignedAssets = nextState.unassignedAssets;
+ 
+         if (markFresh) {
+             terminalDeficitAssets = reconcileSnapshot.deficit;
+             lastReconcileTime = block.timestamp;
+-
+-            uint256 juniorRevenueWithoutOwners = HousePoolReconcilePlanLib.juniorRevenueWithoutOwners(plan);
+-            if (juniorRevenueWithoutOwners > 0) {
+-                juniorPrincipal -= juniorRevenueWithoutOwners;
+-                unassignedAssets += juniorRevenueWithoutOwners;
+-            }
+         }
+ 
+-        _applyPendingClaimantBucketsLive(settleableClaimantBuckets, claimantBuckets, allowRevenueContinuation);
++        pendingRecapitalizationAssets = remainingClaimantBuckets.recapitalizationAssets;
++        pendingTradingRevenueAssets = remainingClaimantBuckets.revenueAssets;
++        uint256 remainingPendingAssets = _pendingClaimantBucketAssets(remainingClaimantBuckets);
++        freshlyQueuedClaimantAssets = _pendingClaimantBucketAssets(settleableClaimantBuckets) != 0
++            ? 0
++            : _min(freshlyQueuedClaimantAssets, remainingPendingAssets);
++        pendingClaimantPayoutDebitAssets =
++            markValid ? 0 : _min(pendingClaimantPayoutDebitAssets, remainingPendingAssets);
+     }
+ 
+     function _getWithdrawalSnapshot()
+@@ -1615,20 +1622,18 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         HousePoolAccountingLib.ReconcileSnapshot memory reconcileSnapshot =
+             HousePoolAccountingLib.buildReconcileSnapshot(accountingSnapshot);
+         HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets = _getPendingClaimantBuckets();
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets =
+-            _settleablePendingClaimantBuckets(reconcileSnapshot, claimantBuckets);
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory residualClaimantBuckets =
+-            HousePoolPendingPreviewLib.subtractClaimantBuckets(claimantBuckets, settleableClaimantBuckets);
+-        ctx.residualPendingClaimantAssets = _pendingClaimantBucketAssets(residualClaimantBuckets);
+-        bool allowRevenueContinuation = seniorPrincipal + juniorPrincipal != 0;
+-        ctx.pendingState = _previewPendingAccountingState(
+-            accountingSnapshot,
+-            statusSnapshot,
+-            reconcileSnapshot,
+-            settleableClaimantBuckets,
+-            claimantBuckets,
+-            allowRevenueContinuation
+-        );
++        bool markFresh = _markIsFreshForReconcile(accountingSnapshot, statusSnapshot);
++        bool markValid =
++            markFresh && (!accountingSnapshot.hasOpenPositions || statusSnapshot.lastMarkTime <= block.timestamp);
++        (
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets,
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory remainingClaimantBuckets
++        ) = _resolvePendingClaimantBuckets(reconcileSnapshot, claimantBuckets, markValid);
++        ctx.residualPendingClaimantAssets = _pendingClaimantBucketAssets(remainingClaimantBuckets);
++        uint256 couponElapsed =
++            block.timestamp > lastSeniorCouponCheckpointTime ? block.timestamp - lastSeniorCouponCheckpointTime : 0;
++        ctx.pendingState =
++            _previewPendingAccountingState(reconcileSnapshot, settleableClaimantBuckets, couponElapsed, markFresh);
+     }
+ 
+     function _buildCurrentHousePoolContext() internal view returns (HousePoolContext memory ctx) {
+@@ -1636,42 +1641,53 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+     }
+ 
+     function _previewPendingAccountingState(
+-        HousePoolEngineViewTypes.HousePoolInputSnapshot memory accountingSnapshot,
+-        HousePoolEngineViewTypes.HousePoolStatusSnapshot memory statusSnapshot,
+         HousePoolAccountingLib.ReconcileSnapshot memory reconcileSnapshot,
+         HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets,
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets,
+-        bool allowRevenueContinuation
++        uint256 couponElapsed,
++        bool markFresh
+     ) internal view returns (HousePoolPendingPreviewLib.PendingAccountingState memory pendingState) {
+         pendingState = _currentPendingAccountingState();
+-
+-        bool markFresh = _markIsFreshForReconcile(accountingSnapshot, statusSnapshot);
+-        uint256 couponElapsed =
+-            block.timestamp > lastSeniorCouponCheckpointTime ? block.timestamp - lastSeniorCouponCheckpointTime : 0;
+-        HousePoolReconcilePlanLib.ReconcilePlan memory plan = HousePoolReconcilePlanLib.planReconcile(
+-            pendingState,
+-            reconcileSnapshot,
+-            _pendingClaimantBucketAssets(settleableClaimantBuckets),
+-            poolConfig.seniorRateBps,
+-            couponElapsed,
+-            markFresh
+-        );
+-
+-        pendingState = plan.state;
+-        allowRevenueContinuation = allowRevenueContinuation
+-            || pendingState.waterfall.seniorPrincipal + pendingState.waterfall.juniorPrincipal != 0;
+-
++        uint256 allocatedAssets = _pendingClaimantBucketAssets(settleableClaimantBuckets);
++        if (couponElapsed > 0 && pendingState.juniorSupply > 0) {
++            (pendingState.waterfall,) = HousePoolWaterfallAccountingLib.paySeniorCoupon(
++                pendingState.waterfall, poolConfig.seniorRateBps, couponElapsed
++            );
++        }
++        uint256 claimedBeforeRecap = pendingState.waterfall.seniorPrincipal + pendingState.waterfall.juniorPrincipal;
++        uint256 ordinaryRevenue;
+         if (markFresh) {
+-            uint256 juniorRevenueWithoutOwners = HousePoolReconcilePlanLib.juniorRevenueWithoutOwners(plan);
+-            if (juniorRevenueWithoutOwners > 0) {
+-                pendingState.waterfall.juniorPrincipal -= juniorRevenueWithoutOwners;
+-                pendingState.unassignedAssets += juniorRevenueWithoutOwners;
++            uint256 distributable = reconcileSnapshot.distributable > allocatedAssets
++                ? reconcileSnapshot.distributable - allocatedAssets
++                : 0;
++            pendingState.unassignedAssets = _min(pendingState.unassignedAssets, distributable);
++            uint256 distributableToClaims = distributable - pendingState.unassignedAssets;
++            if (distributableToClaims < claimedBeforeRecap) {
++                pendingState.waterfall = HousePoolWaterfallAccountingLib.absorbLoss(
++                    pendingState.waterfall, claimedBeforeRecap - distributableToClaims
++                );
++            } else {
++                ordinaryRevenue = distributableToClaims - claimedBeforeRecap;
+             }
+         }
+ 
+-        HousePoolPendingPreviewLib.applyPendingClaimantBucketsPreview(
+-            pendingState, settleableClaimantBuckets, claimantBuckets, allowRevenueContinuation
++        // Losses precede the recap; the recap precedes ordinary gains so Senior's gap is filled only once.
++        HousePoolPendingPreviewLib.applyClaimantRecapitalizationIntent(
++            pendingState, settleableClaimantBuckets.recapitalizationAssets
+         );
++        if (ordinaryRevenue > 0) {
++            if (claimedBeforeRecap == 0) {
++                HousePoolPendingPreviewLib.applyRevenueIntent(pendingState, ordinaryRevenue);
++            } else {
++                uint256 juniorBeforeRevenue = pendingState.waterfall.juniorPrincipal;
++                pendingState.waterfall =
++                    HousePoolWaterfallAccountingLib.distributeRevenue(pendingState.waterfall, ordinaryRevenue);
++                if (pendingState.juniorSupply == 0) {
++                    pendingState.unassignedAssets += pendingState.waterfall.juniorPrincipal - juniorBeforeRevenue;
++                    pendingState.waterfall.juniorPrincipal = juniorBeforeRevenue;
++                }
++            }
++        }
++        HousePoolPendingPreviewLib.applyRevenueIntent(pendingState, settleableClaimantBuckets.revenueAssets);
+     }
+ 
+     function _markIsFreshForReconcile(
+@@ -1756,25 +1772,6 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         lastSeniorCouponCheckpointTime = block.timestamp;
+     }
+ 
+-    function _applyPendingClaimantBucketsLive(
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets,
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets,
+-        bool allowRevenueContinuation
+-    ) internal {
+-        if (_pendingClaimantBucketAssets(settleableClaimantBuckets) == 0) {
+-            return;
+-        }
+-
+-        HousePoolPendingPreviewLib.PendingAccountingState memory state = _currentPendingAccountingState();
+-        HousePoolPendingPreviewLib.applyPendingClaimantBucketsPreview(
+-            state, settleableClaimantBuckets, claimantBuckets, allowRevenueContinuation
+-        );
+-        _decreasePendingClaimantBuckets(settleableClaimantBuckets);
+-
+-        _setWaterfallState(state.waterfall);
+-        unassignedAssets = state.unassignedAssets;
+-    }
+-
+     function _getPendingClaimantBuckets()
+         internal
+         view
+@@ -1784,13 +1781,6 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         buckets.revenueAssets = pendingTradingRevenueAssets;
+     }
+ 
+-    function _decreasePendingClaimantBuckets(
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets
+-    ) internal {
+-        pendingRecapitalizationAssets -= claimantBuckets.recapitalizationAssets;
+-        pendingTradingRevenueAssets -= claimantBuckets.revenueAssets;
+-    }
+-
+     function _recordPendingClaimantInflow(
+         IHousePool.ClaimantInflowKind kind,
+         uint256 amount
+@@ -1826,11 +1816,33 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         return HousePoolPendingPreviewLib.claimantBucketAssets(claimantBuckets);
+     }
+ 
+-    function _settleablePendingClaimantBuckets(
++    /// @dev Allocate once, then retire spent unsupported intent from the unallocated remainder.
++    function _resolvePendingClaimantBuckets(
+         HousePoolAccountingLib.ReconcileSnapshot memory reconcileSnapshot,
+-        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets
+-    ) internal pure returns (HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets) {
+-        return HousePoolPendingPreviewLib.capClaimantBuckets(claimantBuckets, reconcileSnapshot.distributable);
++        HousePoolPendingPreviewLib.ClaimantPendingBuckets memory claimantBuckets,
++        bool markValid
++    )
++        internal
++        view
++        returns (
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory settleableClaimantBuckets,
++            HousePoolPendingPreviewLib.ClaimantPendingBuckets memory remainingClaimantBuckets
++        )
++    {
++        settleableClaimantBuckets = HousePoolPendingPreviewLib.settleableClaimantBuckets(
++            claimantBuckets,
++            reconcileSnapshot.distributable,
++            seniorPrincipal + juniorPrincipal + unassignedAssets,
++            freshlyQueuedClaimantAssets
++        );
++        remainingClaimantBuckets =
++            HousePoolPendingPreviewLib.subtractClaimantBuckets(claimantBuckets, settleableClaimantBuckets);
++        if (markValid) {
++            uint256 remainingAssets = _pendingClaimantBucketAssets(remainingClaimantBuckets);
++            remainingClaimantBuckets = HousePoolPendingPreviewLib.capClaimantBuckets(
++                remainingClaimantBuckets, remainingAssets - _min(pendingClaimantPayoutDebitAssets, remainingAssets)
++            );
++        }
+     }
+ 
+     function _getHousePoolInputSnapshot()
+diff --git a/packages/perps/src/TrancheVault.sol b/packages/perps/src/TrancheVault.sol
+index 17c923b1..51a65375 100644
+--- a/packages/perps/src/TrancheVault.sol
++++ b/packages/perps/src/TrancheVault.sol
+@@ -11,6 +11,12 @@ import {IAsyncTrancheVaultClaimableRedeem} from "@plether/perps/interfaces/IAsyn
+ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {JuniorMaintenanceFeeMathLib} from "@plether/perps/libraries/JuniorMaintenanceFeeMathLib.sol";
+ 
++interface IHousePoolPauseView {
++
++    function paused() external view returns (bool);
++
++}
++
+ interface IHousePoolMaintenanceFeeAdminView {
+ 
+     function owner() external view returns (address);
+@@ -850,8 +856,8 @@ contract TrancheVault is ERC4626, IAsyncTrancheVaultClaimableRedeem {
+         }
+         if (
+             (IS_SENIOR || currentLpEpoch() >= requestId) && !queueState.rejected
+-                && (!IS_SENIOR || !POOL.lpEpochSettlementPaused()) && !_projectedTerminalWipe()
+-                && !POOL.isSeniorImpairedAfterPendingDepositReconcile()
++                && !IHousePoolPauseView(address(POOL)).paused() && (!IS_SENIOR || !POOL.lpEpochSettlementPaused())
++                && !_projectedTerminalWipe() && !POOL.isSeniorImpairedAfterPendingDepositReconcile()
+         ) {
+             if (IS_SENIOR) {
+                 revert TrancheVault__SeniorDepositCommitted();
+diff --git a/packages/perps/src/libraries/HousePoolPendingPreviewLib.sol b/packages/perps/src/libraries/HousePoolPendingPreviewLib.sol
+index ce85967b..8117f972 100644
+--- a/packages/perps/src/libraries/HousePoolPendingPreviewLib.sol
++++ b/packages/perps/src/libraries/HousePoolPendingPreviewLib.sol
+@@ -30,32 +30,6 @@ library HousePoolPendingPreviewLib {
+         uint256 juniorSupply;
+     }
+ 
+-    /// @notice Applies settleable recapitalization first and settleable revenue second to a memory preview.
+-    /// @dev Zero buckets are skipped. `claimantIntentBuckets.revenueAssets` is intentionally unused. Mutates `state` in
+-    ///      place; it does not decrement either input bucket.
+-    /// @param state In-memory accounting state to update.
+-    /// @param claimantBuckets Settleable recapitalization and revenue amounts to apply.
+-    /// @param claimantIntentBuckets Full outstanding intent used to establish the recapitalization bootstrap target.
+-    /// @param allowRevenueContinuation Whether revenue may be routed into already-claimed waterfall equity.
+-    function applyPendingClaimantBucketsPreview(
+-        PendingAccountingState memory state,
+-        ClaimantPendingBuckets memory claimantBuckets,
+-        ClaimantPendingBuckets memory claimantIntentBuckets,
+-        bool allowRevenueContinuation
+-    ) internal pure {
+-        if (claimantBuckets.recapitalizationAssets > 0) {
+-            applyClaimantRecapitalizationIntent(
+-                state, claimantBuckets.recapitalizationAssets, claimantIntentBuckets.recapitalizationAssets
+-            );
+-            // Recapitalization can restore a claimant path for revenue in this same batch.
+-            allowRevenueContinuation =
+-                allowRevenueContinuation || state.waterfall.seniorPrincipal + state.waterfall.juniorPrincipal != 0;
+-        }
+-        if (claimantBuckets.revenueAssets > 0) {
+-            applyRevenueIntent(state, claimantBuckets.revenueAssets, allowRevenueContinuation);
+-        }
+-    }
+-
+     /// @notice Sums recapitalization and revenue assets in a claimant bucket.
+     /// @param claimantBuckets Buckets to total.
+     /// @return Total pending assets in 6-decimal settlement token.
+@@ -81,6 +55,23 @@ library HousePoolPendingPreviewLib {
+             claimantBuckets.revenueAssets > remaining ? remaining : claimantBuckets.revenueAssets;
+     }
+ 
++    /// @notice Limits pending allocation to new claimant inflows or value not yet assigned to a pool owner.
++    /// @dev A residual pending bucket cannot reserve principal already credited by an earlier reconcile. Freshly
++    ///      queued inflows may still be applied while earlier principal is impaired by an unrelated loss.
++    function settleableClaimantBuckets(
++        ClaimantPendingBuckets memory claimantBuckets,
++        uint256 distributableAssets,
++        uint256 bookedAssets,
++        uint256 freshlyQueuedAssets
++    ) internal pure returns (ClaimantPendingBuckets memory settleableBuckets) {
++        uint256 unbookedAssets = distributableAssets > bookedAssets ? distributableAssets - bookedAssets : 0;
++        uint256 allocationCapacity = freshlyQueuedAssets > unbookedAssets ? freshlyQueuedAssets : unbookedAssets;
++        if (allocationCapacity > distributableAssets) {
++            allocationCapacity = distributableAssets;
++        }
++        return capClaimantBuckets(claimantBuckets, allocationCapacity);
++    }
++
+     /// @notice Subtracts independently settled pending buckets using saturating subtraction.
+     /// @dev If a settled component exceeds its corresponding claimant component, that residual component is zero;
+     ///      excess from one component is not applied to the other.
+@@ -101,34 +92,24 @@ library HousePoolPendingPreviewLib {
+     }
+ 
+     /// @notice Routes recapitalization to senior restoration or to unassigned assets.
+-    /// @dev With senior owners and zero claimed principal, all `amount` bootstraps senior principal and sets the
+-    ///      high-water mark to `max(recapitalizationTargetAssets, amount)`. Otherwise, senior principal is restored only
+-    ///      up to its high-water mark. Any remainder, including all value when there are no senior owners, becomes
++    /// @dev With senior owners, recapitalization restores principal only up to the existing high-water mark.
++    ///      Any remainder, including all value after a full wipeout with no surviving Senior entitlement, becomes
+     ///      unassigned; recapitalization never accrues to junior principal. Mutates `state` in place.
+     /// @param state In-memory accounting state to update.
+     /// @param amount Settleable recapitalization assets to apply.
+-    /// @param recapitalizationTargetAssets Full recapitalization intent used as the high-water mark on an empty bootstrap.
+     function applyClaimantRecapitalizationIntent(
+         PendingAccountingState memory state,
+-        uint256 amount,
+-        uint256 recapitalizationTargetAssets
++        uint256 amount
+     ) internal pure {
+         uint256 remaining = amount;
+         if (state.seniorSupply > 0) {
+-            if (state.waterfall.seniorPrincipal == 0 && state.waterfall.juniorPrincipal == 0) {
+-                state.waterfall.seniorPrincipal += remaining;
+-                state.waterfall.seniorHighWaterMark =
+-                    recapitalizationTargetAssets > remaining ? recapitalizationTargetAssets : remaining;
+-                remaining = 0;
+-            } else {
+-                uint256 gap = state.waterfall.seniorHighWaterMark > state.waterfall.seniorPrincipal
+-                    ? state.waterfall.seniorHighWaterMark - state.waterfall.seniorPrincipal
+-                    : 0;
+-                if (gap > 0) {
+-                    uint256 seniorAssignedAssets = remaining > gap ? gap : remaining;
+-                    state.waterfall.seniorPrincipal += seniorAssignedAssets;
+-                    remaining -= seniorAssignedAssets;
+-                }
++            uint256 gap = state.waterfall.seniorHighWaterMark > state.waterfall.seniorPrincipal
++                ? state.waterfall.seniorHighWaterMark - state.waterfall.seniorPrincipal
++                : 0;
++            if (gap > 0) {
++                uint256 seniorAssignedAssets = remaining > gap ? gap : remaining;
++                state.waterfall.seniorPrincipal += seniorAssignedAssets;
++                remaining -= seniorAssignedAssets;
+             }
+         }
+         if (remaining > 0) {
+@@ -136,35 +117,16 @@ library HousePoolPendingPreviewLib {
+         }
+     }
+ 
+-    /// @notice Applies revenue with continuation into already-claimed equity disabled.
+-    /// @dev Mutates `state` in place.
+-    /// @param state In-memory accounting state to update.
+-    /// @param amount Revenue assets to apply, in 6-decimal settlement token.
+-    function applyRevenueIntent(
+-        PendingAccountingState memory state,
+-        uint256 amount
+-    ) internal pure {
+-        applyRevenueIntent(state, amount, false);
+-    }
+-
+     /// @notice Routes revenue through senior restoration, junior principal, and unassigned assets.
+-    /// @dev Unless `allowClaimedEquity` is true, any nonzero claimed principal causes the entire amount to become
+-    ///      unassigned. Otherwise revenue first restores senior principal up to its high-water mark when senior owners
+-    ///      exist, then accrues to junior principal when junior owners exist, and leaves any remainder unassigned.
++    /// @dev Revenue first restores senior principal up to its high-water mark when senior owners exist, then accrues
++    ///      to junior principal when junior owners exist, and leaves any remainder unassigned.
+     ///      Mutates `state` in place.
+     /// @param state In-memory accounting state to update.
+     /// @param amount Revenue assets to apply, in 6-decimal settlement token.
+-    /// @param allowClaimedEquity Whether revenue may continue into a waterfall that already has claimed principal.
+     function applyRevenueIntent(
+         PendingAccountingState memory state,
+-        uint256 amount,
+-        bool allowClaimedEquity
++        uint256 amount
+     ) internal pure {
+-        if (!allowClaimedEquity && state.waterfall.seniorPrincipal + state.waterfall.juniorPrincipal != 0) {
+-            state.unassignedAssets += amount;
+-            return;
+-        }
+-
+         uint256 remaining = amount;
+         if (state.seniorSupply > 0) {
+             uint256 gap = state.waterfall.seniorHighWaterMark > state.waterfall.seniorPrincipal
+diff --git a/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol b/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol
+deleted file mode 100644
+index 5b21c6fc..00000000
+--- a/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol
++++ /dev/null
+@@ -1,125 +0,0 @@
+-// SPDX-License-Identifier: AGPL-3.0
+-pragma solidity 0.8.35;
+-
+-import {HousePoolAccountingLib} from "@plether/perps/libraries/HousePoolAccountingLib.sol";
+-import {HousePoolPendingPreviewLib} from "@plether/perps/libraries/HousePoolPendingPreviewLib.sol";
+-import {HousePoolWaterfallAccountingLib} from "@plether/perps/libraries/HousePoolWaterfallAccountingLib.sol";
+-
+-/// @title HousePoolReconcilePlanLib
+-/// @notice Plans coupon checkpointing and mark-dependent reconciliation of HousePool claimant principal.
+-/// @dev All monetary fields use 6-decimal settlement token, rates use a 10,000 basis-point denominator, and elapsed time is in
+-///      seconds. The library mutates only memory and leaves storage application and pending-bucket settlement to callers.
+-library HousePoolReconcilePlanLib {
+-
+-    /// @notice Complete memory result of one HousePool reconciliation preview.
+-    /// @param state Waterfall, unassigned assets, and share supplies after planned accounting.
+-    /// @param markFresh Whether the caller authorized mark-dependent repricing.
+-    /// @param juniorSupplyZero Whether junior share supply was zero at planning time.
+-    /// @param claimedEquityZero Whether senior plus junior principal was zero after coupon processing.
+-    /// @param revenue Whether reconciliation found distributable value above claimed principal.
+-    /// @param deltaAssets Magnitude of revenue or loss; zero for equality, stale-mark early return, or seeded bootstrap.
+-    /// @param juniorPrincipalBeforeRevenue Junior principal immediately before a revenue delta was distributed.
+-    struct ReconcilePlan {
+-        HousePoolPendingPreviewLib.PendingAccountingState state;
+-        bool markFresh;
+-        bool juniorSupplyZero;
+-        bool claimedEquityZero;
+-        bool revenue;
+-        uint256 deltaAssets;
+-        uint256 juniorPrincipalBeforeRevenue;
+-    }
+-
+-    /// @notice Plans coupon transfer, reservation-aware distributable value, and waterfall revenue or loss.
+-    /// @dev Coupon processing can occur even when `markFresh` is false, but only when `couponElapsed > 0` and junior
+-    ///      share supply is nonzero. A stale mark then returns without changing unassigned assets or repricing principal.
+-    ///      With a fresh mark, settleable pending-bucket assets are reserved first and unassigned assets are capped to
+-    ///      remaining distributable value. If claimed principal is zero, remaining distributable value is seeded via
+-    ///      the pending-revenue routing rules. Otherwise the waterfall is reconciled against distributable value net of
+-    ///      unassigned assets. Subtractions saturate at zero; coupon arithmetic rounds down.
+-    /// @param state Current waterfall principal, unassigned assets, and senior/junior share supplies.
+-    /// @param snapshot Terminal distributable assets and deficit derived from physical assets, claims, and price PnL.
+-    /// @param pendingBucketAssets Settleable pending claimant assets already represented in `snapshot.distributable` and
+-    ///        therefore reserved from ordinary waterfall reconciliation.
+-    /// @param seniorRateBps Annualized senior coupon rate in basis points.
+-    /// @param couponElapsed Seconds since the senior coupon checkpoint.
+-    /// @param markFresh Whether mark-dependent principal reconciliation may proceed.
+-    /// @return plan Planned memory state and diagnostic reconciliation flags and deltas.
+-    function planReconcile(
+-        HousePoolPendingPreviewLib.PendingAccountingState memory state,
+-        HousePoolAccountingLib.ReconcileSnapshot memory snapshot,
+-        uint256 pendingBucketAssets,
+-        uint256 seniorRateBps,
+-        uint256 couponElapsed,
+-        bool markFresh
+-    ) internal pure returns (ReconcilePlan memory plan) {
+-        plan.state = state;
+-        plan.markFresh = markFresh;
+-        if (couponElapsed > 0 && state.juniorSupply > 0) {
+-            (plan.state.waterfall,) =
+-                HousePoolWaterfallAccountingLib.paySeniorCoupon(plan.state.waterfall, seniorRateBps, couponElapsed);
+-        }
+-        plan.juniorSupplyZero = plan.state.juniorSupply == 0;
+-        plan.claimedEquityZero = plan.state.waterfall.seniorPrincipal + plan.state.waterfall.juniorPrincipal == 0;
+-
+-        if (!markFresh) {
+-            return plan;
+-        }
+-
+-        if (pendingBucketAssets > 0) {
+-            snapshot.distributable =
+-                snapshot.distributable > pendingBucketAssets ? snapshot.distributable - pendingBucketAssets : 0;
+-        }
+-
+-        plan.state.unassignedAssets =
+-            state.unassignedAssets > snapshot.distributable ? snapshot.distributable : state.unassignedAssets;
+-
+-        if (plan.claimedEquityZero) {
+-            uint256 seededDistributableToClaims = snapshot.distributable > plan.state.unassignedAssets
+-                ? snapshot.distributable - plan.state.unassignedAssets
+-                : 0;
+-            HousePoolPendingPreviewLib.applyRevenueIntent(plan.state, seededDistributableToClaims);
+-            return plan;
+-        }
+-
+-        uint256 distributableToClaims = snapshot.distributable > plan.state.unassignedAssets
+-            ? snapshot.distributable - plan.state.unassignedAssets
+-            : 0;
+-        HousePoolWaterfallAccountingLib.ReconcilePlan memory waterfallPlan =
+-            HousePoolWaterfallAccountingLib.planReconcile(
+-                plan.state.waterfall.seniorPrincipal, plan.state.waterfall.juniorPrincipal, distributableToClaims
+-            );
+-
+-        plan.revenue = waterfallPlan.isRevenue;
+-        plan.deltaAssets = waterfallPlan.deltaAssets;
+-
+-        if (plan.revenue) {
+-            plan.juniorPrincipalBeforeRevenue = plan.state.waterfall.juniorPrincipal;
+-            plan.state.waterfall =
+-                HousePoolWaterfallAccountingLib.distributeRevenue(plan.state.waterfall, plan.deltaAssets);
+-            return plan;
+-        }
+-
+-        if (plan.deltaAssets > 0) {
+-            plan.state.waterfall = HousePoolWaterfallAccountingLib.absorbLoss(plan.state.waterfall, plan.deltaAssets);
+-            return plan;
+-        }
+-    }
+-
+-    /// @notice Computes revenue temporarily assigned to junior principal despite having no junior owners.
+-    /// @dev Returns nonzero only for a revenue plan whose captured junior supply was zero. The caller can move this
+-    ///      amount from junior principal to unassigned assets. Saturating subtraction protects malformed input plans.
+-    /// @param plan Completed reconciliation plan.
+-    /// @return Revenue increase in junior principal that has no corresponding junior share owners.
+-    function juniorRevenueWithoutOwners(
+-        ReconcilePlan memory plan
+-    ) internal pure returns (uint256) {
+-        if (!plan.revenue || !plan.juniorSupplyZero) {
+-            return 0;
+-        }
+-
+-        return plan.state.waterfall.juniorPrincipal > plan.juniorPrincipalBeforeRevenue
+-            ? plan.state.waterfall.juniorPrincipal - plan.juniorPrincipalBeforeRevenue
+-            : 0;
+-    }
+-
+-}

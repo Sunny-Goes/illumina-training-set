@@ -1,0 +1,84 @@
+diff --git a/packages/perps/src/TrancheVault.sol b/packages/perps/src/TrancheVault.sol
+index 17c923b1..c59c7abe 100644
+--- a/packages/perps/src/TrancheVault.sol
++++ b/packages/perps/src/TrancheVault.sol
+@@ -337,7 +337,7 @@ contract TrancheVault is ERC4626, IAsyncTrancheVaultClaimableRedeem {
+     // Junior maintenance fee
+     // ---------------------------------------------------------------------
+ 
+-    /// @notice Shares that would be minted if the Junior maintenance fee were checkpointed now.
++    /// @notice Mintable Junior maintenance-fee shares, reserving the virtual-share offset used in pricing.
+     function pendingMaintenanceFeeShares() public view returns (uint256) {
+         uint256 rawSupply = totalSupply();
+         if (IS_SENIOR || maintenanceFeeAprBps == 0 || rawSupply == 0) {
+@@ -347,7 +347,9 @@ contract TrancheVault is ERC4626, IAsyncTrancheVaultClaimableRedeem {
+         if (chargeableHours == 0) {
+             return 0;
+         }
+-        return JuniorMaintenanceFeeMathLib.pendingFeeShares(rawSupply, maintenanceFeeAprBps, chargeableHours);
++        return JuniorMaintenanceFeeMathLib.pendingFeeShares(
++            rawSupply, maintenanceFeeAprBps, chargeableHours, type(uint256).max - VIRTUAL_SHARES
++        );
+     }
+ 
+     /// @notice Issued supply plus currently accrued, not-yet-minted Junior maintenance-fee shares.
+@@ -434,8 +436,8 @@ contract TrancheVault is ERC4626, IAsyncTrancheVaultClaimableRedeem {
+         }
+         uint256 previousBoundary = maintenanceFeeCheckpointBoundary;
+         uint256 currentBoundary = _completedMaintenanceFeeBoundary(block.timestamp);
+-        uint256 feeShares =
+-            JuniorMaintenanceFeeMathLib.pendingFeeShares(rawSupply, maintenanceFeeAprBps, chargeableHours);
++        uint256 feeShares = pendingMaintenanceFeeShares();
++        // Consume these hours even when the supply cap forgives some or all of their fee shares.
+         maintenanceFeeCheckpointBoundary = currentBoundary;
+         if (feeShares != 0) {
+             super._update(address(0), maintenanceFeeRecipient, feeShares);
+diff --git a/packages/perps/src/libraries/JuniorMaintenanceFeeMathLib.sol b/packages/perps/src/libraries/JuniorMaintenanceFeeMathLib.sol
+index 85dee93e..a9fcd3ce 100644
+--- a/packages/perps/src/libraries/JuniorMaintenanceFeeMathLib.sol
++++ b/packages/perps/src/libraries/JuniorMaintenanceFeeMathLib.sol
+@@ -52,25 +52,39 @@ library JuniorMaintenanceFeeMathLib {
+             revert JuniorMaintenanceFeeMathLib__InvalidChargeableHours(chargeableHours);
+         }
+ 
+-        uint256 hourlyRetentionRay = RAY - hourlyFeeRay(aprBps);
++        uint256 hourlyRetentionRay;
++        unchecked {
++            // hourlyFeeRay validates the APR cap, which keeps the hourly fee below RAY.
++            hourlyRetentionRay = RAY - hourlyFeeRay(aprBps);
++        }
+         return _rayPowUp(hourlyRetentionRay, chargeableHours);
+     }
+ 
+-    /// @notice Returns Junior shares to mint so the recipient owns the accrued fraction after dilution.
++    /// @notice Returns accrued Junior fee shares, capped to the remaining supply headroom.
+     /// @param rawSupply Existing ERC-20 Junior supply, excluding the ERC-4626 virtual-share offset.
+     /// @param aprBps Nominal annual maintenance fee in basis points.
+     /// @param chargeableHours Number of completed fee hours, capped at one fixed year.
++    /// @param maxSupply Largest supply permitted after the fee mint.
+     function pendingFeeShares(
+         uint256 rawSupply,
+         uint256 aprBps,
+-        uint256 chargeableHours
++        uint256 chargeableHours,
++        uint256 maxSupply
+     ) internal pure returns (uint256 feeShares) {
+         uint256 retainedRay = retentionRay(aprBps, chargeableHours);
+-        if (rawSupply == 0 || retainedRay == RAY) {
++        if (retainedRay == RAY || rawSupply >= maxSupply) {
+             return 0;
+         }
+ 
+-        return Math.mulDiv(rawSupply, RAY - retainedRay, retainedRay, Math.Rounding.Floor);
++        // rawSupply + floor(rawSupply * (RAY - retainedRay) / retainedRay)
++        // equals floor(rawSupply * RAY / retainedRay). Bound it before the fee quotient can overflow.
++        unchecked {
++            // rawSupply < maxSupply and retainedRay <= RAY prove both subtractions safe.
++            if (rawSupply > Math.mulDiv(maxSupply, retainedRay, RAY, Math.Rounding.Floor)) {
++                return maxSupply - rawSupply;
++            }
++            return Math.mulDiv(rawSupply, RAY - retainedRay, retainedRay, Math.Rounding.Floor);
++        }
+     }
+ 
+     /// @dev Computes `baseRay**exponent` in RAY scale, rounding every multiplication toward greater retention.

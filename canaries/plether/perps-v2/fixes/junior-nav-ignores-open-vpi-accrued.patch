@@ -1,0 +1,2018 @@
+diff --git a/packages/perps/src/CfdEngine.sol b/packages/perps/src/CfdEngine.sol
+index 8e764882..c88441b0 100644
+--- a/packages/perps/src/CfdEngine.sol
++++ b/packages/perps/src/CfdEngine.sol
+@@ -20,6 +20,7 @@ import {ITerminalNavBookV2} from "@plether/perps/interfaces/ITerminalNavBookV2.s
+ import {IWithdrawGuard} from "@plether/perps/interfaces/IWithdrawGuard.sol";
+ import {CfdEnginePlanLib} from "@plether/perps/libraries/CfdEnginePlanLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
++import {VpiAccrualAccountingLib} from "@plether/perps/libraries/VpiAccrualAccountingLib.sol";
+ 
+ interface ICfdEngineClearinghouseBinding {
+ 
+@@ -130,6 +131,10 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+     mapping(address => uint64) public positionEpoch;
+     /// @notice Aggregate outstanding trader-claim liability, in 6-decimal settlement token units.
+     uint256 public totalTraderClaimBalanceAssets;
++    /// @notice Gross positive lifetime VPI deferred from LP ownership until its position portion settles, in settlement token.
++    uint256 public totalPositiveVpiAccruedAssets;
++    /// @notice Gross negative lifetime VPI backed by dedicated clearinghouse reserves, in settlement token.
++    uint256 public totalNegativeVpiAccruedAssets;
+     /// @notice One-time-configured router authorized to reserve bounties and execute orders and liquidations.
+     address public orderRouter;
+ 
+@@ -955,6 +960,17 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         return _requireTerminalNavBook().terminalNavSnapshot();
+     }
+ 
++    /// @notice Returns stable deferred-VPI liability and backed-clawback receivable totals, in settlement token.
++    /// @dev Fails closed during multi-contract settlement, like the canonical terminal price snapshot.
++    /// @return positiveVpiAssets Gross positive accrued VPI excluded from LP NAV and economic pool depth.
++    /// @return negativeVpiAssets Gross negative accrued VPI recognized as a backed receivable, never withdrawal cash.
++    function vpiAccountingSnapshot() external view returns (uint256 positiveVpiAssets, uint256 negativeVpiAssets) {
++        if (_reentrancyGuardEntered()) {
++            revert CfdEngine__AccountingMutationInProgress();
++        }
++        return (totalPositiveVpiAccruedAssets, totalNegativeVpiAccruedAssets);
++    }
++
+     /// @notice Returns the carry-index basis stored for an account's current position.
+     /// @param account Account to inspect.
+     /// @return borrowBaseAssets Position borrow base used for carry utilization, in 6-decimal settlement token units.
+@@ -1094,7 +1110,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+ 
+     /// @notice Permissionlessly advances both side carry indexes to the current wall-clock timestamp.
+     /// @dev Accrual uses each side's current borrow base, current HousePool effective assets
+-    ///      (`min(raw balance, accountedAssets)`) net of outstanding trader claims, and `baseCarryBps`.
++    ///      (`min(raw balance, accountedAssets)`) net of outstanding trader claims and deferred positive VPI, and `baseCarryBps`.
+     ///      This does not checkpoint a position, collect carry from an account, or update the oracle mark.
+     function checkpointCarryIndexes() external {
+         _advanceAllCarryIndexes(block.timestamp);
+@@ -1135,7 +1151,9 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+     function _poolAssetsForCarry() internal view returns (uint256) {
+         return address(pool) == address(0)
+             ? 0
+-            : PositionRiskAccountingLib.computeNetPoolDepthAssets(pool.totalAssets(), totalTraderClaimBalanceAssets);
++            : PositionRiskAccountingLib.computeNetPoolDepthAssets(
++                pool.totalAssets(), totalTraderClaimBalanceAssets, totalPositiveVpiAccruedAssets
++            );
+     }
+ 
+     /// @notice Advances side carry indexes and caches a strictly newer planned mark from the settlement sidecar.
+@@ -1237,8 +1255,8 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+     /// @notice Writes the post-settlement position state and refreshes side borrow-base accounting.
+     /// @dev Callable only by the configured settlement sidecar. Removes the prior side borrow-base contribution,
+     ///      copies engine-owned fields, recomputes borrow base from the current clearinghouse position-margin bucket,
+-    ///      stores the current side carry index, and adds the new side contribution. Margin itself is not stored here,
+-    ///      and deletion uses `settlementDeletePosition`.
++    ///      replaces the gross signed-VPI contributions, stores the current side carry index, and adds the new side
++    ///      contribution. Margin itself is not stored here, and deletion uses `settlementDeletePosition`.
+     /// @param account Position account to overwrite.
+     /// @param position New engine-owned position fields supplied by the settlement sidecar.
+     function settlementWritePosition(
+@@ -1258,6 +1276,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         if (lots == 0 || lots > type(uint112).max || position.entryCostAssetAtoms > type(uint144).max) {
+             revert CfdEngine__InvalidRiskParams();
+         }
++        _replaceVpiAccrual(pos.vpiAccrued, position.vpiAccrued);
+         pos.lots = uint112(lots);
+         pos.entryCostAssetAtoms = uint144(position.entryCostAssetAtoms);
+         pos.maxProfitAssets = position.maxProfitAssets;
+@@ -1270,7 +1289,7 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         _applySideBorrowBaseDelta(position.side, 0, newBorrowBaseAssets);
+     }
+ 
+-    /// @notice Deletes an account position and removes its side borrow-base contribution.
++    /// @notice Deletes an account position and removes its side borrow-base and gross signed-VPI contributions.
+     /// @dev Callable only by the configured settlement sidecar. Clearinghouse margin must be settled separately.
+     /// @param account Position account to delete.
+     function settlementDeletePosition(
+@@ -1280,9 +1299,25 @@ contract CfdEngine is ICfdEngineTypes, IWithdrawGuard, ICfdEngineAdminHost, CfdT
+         if (pos.lots > 0 || pos.borrowBaseAssets > 0) {
+             _applySideBorrowBaseDelta(pos.side, pos.borrowBaseAssets, 0);
+         }
++        _replaceVpiAccrual(pos.vpiAccrued, 0);
+         delete _positions[account];
+     }
+ 
++    /// @dev Position writes and deletes share the planner's checked aggregate replacement arithmetic.
++    function _replaceVpiAccrual(
++        int256 previousAccruedAssets,
++        int256 nextAccruedAssets
++    ) internal {
++        (bool valid, uint256 positiveAssets, uint256 negativeAssets) = VpiAccrualAccountingLib.tryReplace(
++            totalPositiveVpiAccruedAssets, totalNegativeVpiAccruedAssets, previousAccruedAssets, nextAccruedAssets
++        );
++        if (!valid) {
++            revert CfdEngine__InvalidRiskParams();
++        }
++        totalPositiveVpiAccruedAssets = positiveAssets;
++        totalNegativeVpiAccruedAssets = negativeAssets;
++    }
++
+     function _applyOpen(
+         CfdEnginePlanTypes.OpenDelta memory delta,
+         uint64 publishTime
+diff --git a/packages/perps/src/CfdEngineAccountLens.sol b/packages/perps/src/CfdEngineAccountLens.sol
+index a123a244..2806b17a 100644
+--- a/packages/perps/src/CfdEngineAccountLens.sol
++++ b/packages/perps/src/CfdEngineAccountLens.sol
+@@ -16,6 +16,7 @@ import {MarginClearinghouseAccountingLib} from "@plether/perps/libraries/MarginC
+ import {OracleFreshnessPolicyLib} from "@plether/perps/libraries/OracleFreshnessPolicyLib.sol";
+ import {OrderSettlementFloorLib} from "@plether/perps/libraries/OrderSettlementFloorLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
++import {VpiAccrualAccountingLib} from "@plether/perps/libraries/VpiAccrualAccountingLib.sol";
+ 
+ /// @title CfdEngineAccountLens
+ /// @notice Rich per-account diagnostic lens for audits, tests, and operator tooling.
+@@ -323,9 +324,7 @@ contract CfdEngineAccountLens is ICfdEngineAccountLens {
+     function _negativeVpiReserveTarget(
+         int256 vpiAccruedAssets
+     ) private pure returns (uint256 targetAssets) {
+-        if (vpiAccruedAssets < 0) {
+-            targetAssets = uint256(-(vpiAccruedAssets + 1)) + 1;
+-        }
++        (, targetAssets) = VpiAccrualAccountingLib.contribution(vpiAccruedAssets);
+     }
+ 
+     /// @notice Returns the exact account-local cap committed to the terminal price-PnL book.
+@@ -399,7 +398,9 @@ contract CfdEngineAccountLens is ICfdEngineAccountLens {
+             block.timestamp,
+             engineContract.sideBorrowBaseAssets(sideIndex),
+             PositionRiskAccountingLib.computeNetPoolDepthAssets(
+-                engineContract.pool().totalAssets(), engineContract.totalTraderClaimBalanceAssets()
++                engineContract.pool().totalAssets(),
++                engineContract.totalTraderClaimBalanceAssets(),
++                engineContract.totalPositiveVpiAccruedAssets()
+             ),
+             baseCarryBps
+         );
+diff --git a/packages/perps/src/CfdEngineLens.sol b/packages/perps/src/CfdEngineLens.sol
+index 07438a99..3cf87b64 100644
+--- a/packages/perps/src/CfdEngineLens.sol
++++ b/packages/perps/src/CfdEngineLens.sol
+@@ -9,7 +9,6 @@ import {CfdEnginePlanTypes} from "@plether/perps/CfdEnginePlanTypes.sol";
+ import {CfdTypes} from "@plether/perps/CfdTypes.sol";
+ import {ICfdEngineLens} from "@plether/perps/interfaces/ICfdEngineLens.sol";
+ import {ICfdEnginePlanner} from "@plether/perps/interfaces/ICfdEnginePlanner.sol";
+-import {ICfdEngineRiskParamsView} from "@plether/perps/interfaces/ICfdEngineRiskParamsView.sol";
+ import {ICfdEngineTypes} from "@plether/perps/interfaces/ICfdEngineTypes.sol";
+ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
+@@ -17,6 +16,7 @@ import {IOrderRouterAccounting} from "@plether/perps/interfaces/IOrderRouterAcco
+ import {IOrderRouterEmergencyAdmin} from "@plether/perps/interfaces/IOrderRouterEmergencyAdmin.sol";
+ import {IPositionProtectionViews} from "@plether/perps/interfaces/IPositionProtectionViews.sol";
+ import {PositionProtectionTypes} from "@plether/perps/interfaces/PositionProtectionTypes.sol";
++import {CfdEngineRawSnapshotLib} from "@plether/perps/libraries/CfdEngineRawSnapshotLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
+ 
+ /// @dev Minimal canonical Router binding used by the refund-aware liquidation preview.
+@@ -703,8 +703,8 @@ contract CfdEngineLens is ICfdEngineLens {
+ 
+     /// @notice Reconstructs planner input from engine and clearinghouse state plus hypothetical pool depth.
+     /// @dev `poolDepthAssets` populates both asset and cash fields. This lens does not populate the last-mark context
+-    ///      used only by close-commitment planning. Current carry indexes use actual assets net of claims rather than
+-    ///      hypothetical depth. VPI and skew subtract claims from the gross planning input.
++    ///      used only by close-commitment planning. Current carry indexes use actual assets net of claims and positive
++    ///      accrued VPI rather than hypothetical depth. VPI and skew make the same deductions from gross planning input.
+     /// @param account Account whose position, buckets, carry, and claims are loaded.
+     /// @param poolDepthAssets Hypothetical pool assets and cash, in 6-decimal settlement token units.
+     /// @return snap Raw planner snapshot.
+@@ -712,25 +712,12 @@ contract CfdEngineLens is ICfdEngineLens {
+         address account,
+         uint256 poolDepthAssets
+     ) internal view returns (CfdEnginePlanTypes.RawSnapshot memory snap) {
+-        ICfdEngineTypes.SideState memory long;
+-        ICfdEngineTypes.SideState memory short;
+-        (long.maxProfitAssets, long.openInterest, long.entryNotional, long.totalMargin) =
+-            engineContract.sides(uint8(CfdTypes.Side.LONG));
+-        (short.maxProfitAssets, short.openInterest, short.entryNotional, short.totalMargin) =
+-            engineContract.sides(uint8(CfdTypes.Side.SHORT));
+-        snap.position = _position(account);
+-        snap.positionEntryCostAssetAtoms = engineContract.positionEntryCostAssetAtoms(account);
+-        snap.account = account;
+-        snap.currentTimestamp = block.timestamp;
+-        (snap.positionBorrowBaseAssets, snap.positionLastCarryIndex,) = engineContract.positionCarryState(account);
+-        snap.longSide = _sideSnapshot(CfdTypes.Side.LONG, long);
+-        snap.shortSide = _sideSnapshot(CfdTypes.Side.SHORT, short);
++        IHousePool pool = IHousePool(address(engineContract.pool()));
++        CfdEngineRawSnapshotLib.loadCore(snap, address(engineContract), account, pool);
++        snap.longSide = _sideSnapshot(CfdTypes.Side.LONG);
++        snap.shortSide = _sideSnapshot(CfdTypes.Side.SHORT);
+         snap.poolAssets = poolDepthAssets;
+         snap.poolCashAssets = poolDepthAssets;
+-        IHousePool pool = IHousePool(address(engineContract.pool()));
+-        snap.poolAdditionalReservedAssets =
+-            pool.pendingRecapitalizationAssets() + pool.pendingTradingRevenueAssets() + pool.unassignedAssets();
+-        snap.poolQueuesTradingRevenue = pool.seniorPrincipal() == 0 && pool.juniorPrincipal() == 0;
+         IMarginClearinghouse clearinghouse = IMarginClearinghouse(engineContract.clearinghouse());
+         snap.accountBuckets = clearinghouse.getAccountAssetBuckets(account);
+         snap.lockedBuckets = clearinghouse.getLockedMarginBuckets(account);
+@@ -738,17 +725,7 @@ contract CfdEngineLens is ICfdEngineLens {
+         snap.actionReserveAssets = clearinghouse.actionReserveAssets(account);
+         snap.vpiRebateReserveAssets = clearinghouse.vpiRebateReserveAssets(account);
+         snap.protectedExecutionBountyAssets = clearinghouse.totalBountyReservationsAssets(account);
+-        snap.unsettledCarryAssets = engineContract.unsettledCarryAssets(account);
+-        snap.totalTraderClaimBalanceAssets = engineContract.totalTraderClaimBalanceAssets();
+-        snap.traderClaimBalanceForAccount = engineContract.traderClaimBalanceAssets(account);
+-        snap.degradedMode = engineContract.degradedMode();
+-        snap.capPrice = engineContract.CAP_PRICE();
+-        snap.riskParams = _riskParams();
+-        snap.executionFeeBps = engineContract.executionFeeBps();
+-        snap.settlementBufferBps = engineContract.settlementBufferBps();
+-        snap.isFadWindow = engineContract.isFadWindow();
+-        snap.oracleFrozen = engineContract.isOracleFrozen();
+-        snap.frozenCloseSpreadBps = engineContract.frozenCloseSpreadBps();
++        CfdEngineRawSnapshotLib.loadExecutionContext(snap, address(engineContract));
+     }
+ 
+     /// @notice Adjusts a memory snapshot for execution-bounty value forfeited before liquidation settlement.
+@@ -799,26 +776,18 @@ contract CfdEngineLens is ICfdEngineLens {
+         (,, pos.lastCarryTimestamp) = engineContract.positionCarryState(account);
+     }
+ 
+-    /// @notice Extends an aggregate side-state tuple with current borrow base and projected carry index.
++    /// @notice Loads an aggregate side state with current borrow base and projected carry index.
+     /// @param sideId Side identifier used for carry state.
+-    /// @param side Aggregate side state loaded from the engine.
+     /// @return snap Complete planner side snapshot.
+     function _sideSnapshot(
+-        CfdTypes.Side sideId,
+-        ICfdEngineTypes.SideState memory side
++        CfdTypes.Side sideId
+     ) internal view returns (CfdEnginePlanTypes.SideSnapshot memory snap) {
+-        snap = CfdEnginePlanTypes.SideSnapshot({
+-            maxProfitAssets: side.maxProfitAssets,
+-            openInterest: side.openInterest,
+-            entryNotional: side.entryNotional,
+-            totalMargin: side.totalMargin,
+-            borrowBaseAssets: engineContract.sideBorrowBaseAssets(uint256(sideId)),
+-            carryIndex: _currentSideCarryIndex(sideId)
+-        });
++        snap = CfdEngineRawSnapshotLib.loadSideState(address(engineContract), sideId);
++        snap.carryIndex = _currentSideCarryIndex(sideId);
+     }
+ 
+     /// @notice Projects a side's cumulative carry index through the current block timestamp.
+-    /// @dev Utilization uses live assets net of trader claims, including during hypothetical-depth simulations.
++    /// @dev Utilization uses live assets net of trader claims and positive VPI, including hypothetical simulations.
+     /// @param side Side whose index is projected.
+     /// @return Current cumulative carry index, scaled by 1e18.
+     function _currentSideCarryIndex(
+@@ -832,16 +801,12 @@ contract CfdEngineLens is ICfdEngineLens {
+             block.timestamp,
+             engineContract.sideBorrowBaseAssets(sideIndex),
+             PositionRiskAccountingLib.computeNetPoolDepthAssets(
+-                engineContract.pool().totalAssets(), engineContract.totalTraderClaimBalanceAssets()
++                engineContract.pool().totalAssets(),
++                engineContract.totalTraderClaimBalanceAssets(),
++                engineContract.totalPositiveVpiAccruedAssets()
+             ),
+             baseCarryBps
+         );
+     }
+ 
+-    /// @notice Reconstructs the engine's current risk-parameter struct from its public tuple getter.
+-    /// @return params Current risk, VPI, carry, margin, and bounty settings.
+-    function _riskParams() internal view returns (CfdTypes.RiskParams memory params) {
+-        params = ICfdEngineRiskParamsView(address(engineContract)).riskParams();
+-    }
+-
+ }
+diff --git a/packages/perps/src/CfdEngineOpenQuoter.sol b/packages/perps/src/CfdEngineOpenQuoter.sol
+index ec35128e..85107f23 100644
+--- a/packages/perps/src/CfdEngineOpenQuoter.sol
++++ b/packages/perps/src/CfdEngineOpenQuoter.sol
+@@ -111,7 +111,9 @@ contract CfdEngineOpenQuoter {
+         if (
+             price == 0 || !carryCollectible || projected.degradedMode
+                 || PositionRiskAccountingLib.computeNetPoolDepthAssets(
+-                        projected.poolAssets, projected.totalTraderClaimBalanceAssets
++                        projected.poolAssets,
++                        projected.totalTraderClaimBalanceAssets,
++                        projected.totalPositiveVpiAccruedAssets
+                     ) == 0 || (projected.position.size > 0 && projected.position.side != probe.order.side)
+                 || projected.vpiRebateReserveAssets < _negativeReserve(projected.position.vpiAccrued)
+         ) {
+@@ -189,8 +191,9 @@ contract CfdEngineOpenQuoter {
+         uint256 price
+     ) private pure returns (Context memory ctx) {
+         ctx.snap = snap;
+-        ctx.netDepthAssets =
+-            PositionRiskAccountingLib.computeNetPoolDepthAssets(snap.poolAssets, snap.totalTraderClaimBalanceAssets);
++        ctx.netDepthAssets = PositionRiskAccountingLib.computeNetPoolDepthAssets(
++            snap.poolAssets, snap.totalTraderClaimBalanceAssets, snap.totalPositiveVpiAccruedAssets
++        );
+         ctx.price = price;
+         ctx.marginDelta = order.marginDelta;
+         ctx.currentLots = snap.position.size / CfdTypes.SIZE_QUANTUM;
+@@ -242,8 +245,10 @@ contract CfdEngineOpenQuoter {
+     ///      - the VPI extrema come from the min/max absolute skew, including zero when the interval crosses balance;
+     ///      - fees, liquidation reserves, margin requirements and added liability are minimized at low;
+     ///      - minimum action cost and maximum reserve release overestimate affordable pledge and free cash;
+-    ///      - maximum VPI overestimates pool assets. Combining incompatible optimistic extrema is safe: it can only
+-    ///        retain extra intervals, never discard a valid size. At a singleton these bounds become exact.
++    ///      - maximum VPI and the fee ceiling bound cash before any pool-funded fee top-up;
++    ///        minimum VPI minimizes the positive accrued reserve.
++    ///      Combining incompatible optimistic extrema can retain extra intervals but cannot discard a valid size.
++    ///      Each retained endpoint is tested with the exact canonical planner.
+     function _mayContainValid(
+         Context memory ctx,
+         uint256 low,
+@@ -258,16 +263,49 @@ contract CfdEngineOpenQuoter {
+         if (maxVpi >= 0) {
+             maxCash += uint256(maxVpi);
+         } else {
+-            uint256 debit = uint256(-maxVpi);
++            // The planner nets the execution fee against the rebate before spending pool cash. A later top-up
++            // can only reduce cash. Use the fee at the upper lot bound to keep this estimate optimistic.
++            uint256 feeCeiling = Math.mulDiv(high * ctx.price, ctx.snap.executionFeeBps, 10_000);
++            uint256 rebate = uint256(-maxVpi);
++            uint256 debit = rebate > feeCeiling ? rebate - feeCeiling : 0;
+             maxCash = maxCash > debit ? maxCash - debit : 0;
+         }
+-        uint256 maxEffective =
+-            maxCash > ctx.snap.totalTraderClaimBalanceAssets ? maxCash - ctx.snap.totalTraderClaimBalanceAssets : 0;
++        uint256 oldPositiveVpi = ctx.snap.position.vpiAccrued > 0 ? uint256(ctx.snap.position.vpiAccrued) : 0;
++        (bool reserveFits, uint256 minimumPositiveVpi) = Math.tryAdd(
++            ctx.snap.totalPositiveVpiAccruedAssets - oldPositiveVpi,
++            _positiveAccrualAfterDelta(ctx.snap.position.vpiAccrued, minVpi)
++        );
++        if (!reserveFits) {
++            return false;
++        }
++        uint256 maxEffective = PositionRiskAccountingLib.computeNetPoolDepthAssets(
++            maxCash, ctx.snap.totalTraderClaimBalanceAssets, minimumPositiveVpi
++        );
+         uint256 minLiability = Math.max(ctx.selectedLiability + low * ctx.profitPerLot, ctx.opposingLiability);
+         return
+             SolvencyAccountingLib.hasRequiredSettlementBuffer(maxEffective, minLiability, ctx.snap.settlementBufferBps);
+     }
+ 
++    /// @dev Computes max(accrued + delta, 0) without a potentially overflowing signed addition. Both positive
++    ///      operands fit int256, so their unsigned sum fits uint256 even when the planner would reject the signed sum.
++    function _positiveAccrualAfterDelta(
++        int256 accrued,
++        int256 delta
++    ) private pure returns (uint256) {
++        if (delta >= 0) {
++            if (accrued >= 0) {
++                return uint256(accrued) + uint256(delta);
++            }
++            uint256 negativeAccrual = uint256(-(accrued + 1)) + 1;
++            return uint256(delta) > negativeAccrual ? uint256(delta) - negativeAccrual : 0;
++        }
++        if (accrued <= 0) {
++            return 0;
++        }
++        uint256 negativeDelta = uint256(-(delta + 1)) + 1;
++        return uint256(accrued) > negativeDelta ? uint256(accrued) - negativeDelta : 0;
++    }
++
+     function _optimisticCostPlan(
+         Context memory ctx,
+         uint256 low,
+diff --git a/packages/perps/src/CfdEnginePlanTypes.sol b/packages/perps/src/CfdEnginePlanTypes.sol
+index 2ddbb348..0801ce07 100644
+--- a/packages/perps/src/CfdEnginePlanTypes.sol
++++ b/packages/perps/src/CfdEnginePlanTypes.sol
+@@ -85,7 +85,7 @@ library CfdEnginePlanTypes {
+     /// @param positionLastCarryIndex Side carry index last checkpointed for the position, scaled by 1e18.
+     /// @param longSide Aggregate LONG-side state.
+     /// @param shortSide Aggregate SHORT-side state.
+-    /// @param poolAssets Gross physical assets used for planning; VPI and skew subtract aggregate trader claims.
++    /// @param poolAssets Gross physical assets used for planning; VPI and skew subtract claims and positive accrued VPI.
+     /// @param poolCashAssets Physical-asset basis for open solvency and cash available for payouts and fee top-ups.
+     /// @param poolAdditionalReservedAssets Pending claimant inflows and unassigned assets protected from fee top-ups.
+     /// @param poolQueuesTradingRevenue Whether new revenue joins the pending claimant reserve until reconciliation.
+@@ -97,6 +97,8 @@ library CfdEnginePlanTypes {
+     /// @param protectedExecutionBountyAssets Execution-bounty reservations excluded from action-charge collection.
+     /// @param unsettledCarryAssets Carry already checkpointed but not yet collected for `account`.
+     /// @param totalTraderClaimBalanceAssets Aggregate outstanding trader-claim liability.
++    /// @param totalPositiveVpiAccruedAssets Aggregate refundable positive lifetime VPI held in pool cash.
++    /// @param totalNegativeVpiAccruedAssets Aggregate negative lifetime VPI backed in the clearinghouse.
+     /// @param traderClaimBalanceForAccount Outstanding trader claim owned by `account`.
+     /// @param degradedMode Whether the engine was already in degraded mode.
+     /// @param capPrice Maximum execution and risk price, with 8 decimals.
+@@ -134,6 +136,8 @@ library CfdEnginePlanTypes {
+ 
+         uint256 unsettledCarryAssets;
+         uint256 totalTraderClaimBalanceAssets;
++        uint256 totalPositiveVpiAccruedAssets;
++        uint256 totalNegativeVpiAccruedAssets;
+         uint256 traderClaimBalanceForAccount;
+         bool degradedMode;
+ 
+@@ -204,7 +208,8 @@ library CfdEnginePlanTypes {
+     /// @param positionMarginAfterOpen Resulting clearinghouse position-margin bucket in 6-decimal settlement token.
+     /// @param sideOiIncrease Increase in aggregate side open interest, with 18 decimals.
+     /// @param sideEntryNotionalDelta Signed change in exact side entry cost scaled by `1e20`, with 26-decimal precision.
+-    /// @param requiredEffectiveAssetsAfterAssets Minimum post-settlement effective assets required by protected admission.
++    /// @param requiredEffectiveAssetsAfterAssets Claims-net physical assets required to cover price liability,
++    ///        settlement headroom, and the projected positive lifetime-VPI reserve.
+     /// @param sideMaxProfitIncrease Increase in the aggregate side maximum-profit envelope, in 6-decimal settlement token.
+     /// @param tradeCostAssets Signed VPI plus execution fee; positive debits the account and negative rebates it.
+     /// @param marginDeltaAssets Order margin supplied for the open/increase.
+diff --git a/packages/perps/src/CfdEnginePlanningReader.sol b/packages/perps/src/CfdEnginePlanningReader.sol
+index 625aabac..5e6c1e4d 100644
+--- a/packages/perps/src/CfdEnginePlanningReader.sol
++++ b/packages/perps/src/CfdEnginePlanningReader.sol
+@@ -6,6 +6,14 @@ import {CfdTypes} from "@plether/perps/CfdTypes.sol";
+ import {ICfdEnginePlanner} from "@plether/perps/interfaces/ICfdEnginePlanner.sol";
+ import {ICfdEngineSettlementSidecar} from "@plether/perps/interfaces/ICfdEngineSettlementSidecar.sol";
+ 
++import {ICfdEngineAccountActionView} from "@plether/perps/interfaces/ICfdEngineAccountActionView.sol";
++import {ICfdEngineSettlementHost} from "@plether/perps/interfaces/ICfdEngineSettlementHost.sol";
++import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
++import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
++import {CfdEngineCollateralSnapshotLib} from "@plether/perps/libraries/CfdEngineCollateralSnapshotLib.sol";
++import {CfdEngineRawSnapshotLib} from "@plether/perps/libraries/CfdEngineRawSnapshotLib.sol";
++import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
++
+ interface ICfdEnginePlanningHost {
+ 
+     function planner() external view returns (ICfdEnginePlanner);
+@@ -16,11 +24,13 @@ interface ICfdEnginePlanningHost {
+ /// @title CfdEnginePlanningReader
+ /// @notice Reads the bound engine's canonical snapshot and returns its configured planner's result.
+ /// @dev Keeps the large snapshot ABI encoding/decoding outside the engine. All entrypoints are read-only;
+-///      ownership, validation of returned deltas, and settlement remain in the engine.
++///      ownership, validation of returned deltas, and settlement remain in the engine. Execution planning sources
++///      snapshots from the configured sidecar, which can delegate construction to this reader.
+ contract CfdEnginePlanningReader {
+ 
+     ICfdEnginePlanningHost public immutable ENGINE;
+     error CfdEnginePlanningReader__OnlyEngine();
++    error CfdEnginePlanningReader__OnlyEngineOrSidecar();
+ 
+     constructor() {
+         ENGINE = ICfdEnginePlanningHost(msg.sender);
+@@ -33,6 +43,20 @@ contract CfdEnginePlanningReader {
+         _;
+     }
+ 
++    /// @notice Reconstructs a canonical planning snapshot for the Engine or its configured settlement sidecar.
++    /// @dev The close-commit form reads only the exposed side and commitment collateral fields. This is a read-only
++    ///      service; permission to obtain a snapshot grants no access to Engine settlement hooks.
++    function buildRawSnapshot(
++        address account,
++        uint256 poolDepthAssets,
++        bool closeCommit
++    ) external view returns (CfdEnginePlanTypes.RawSnapshot memory) {
++        if (msg.sender != address(ENGINE) && msg.sender != address(ENGINE.settlementSidecar())) {
++            revert CfdEnginePlanningReader__OnlyEngineOrSidecar();
++        }
++        return _buildRawSnapshot(account, poolDepthAssets, closeCommit);
++    }
++
+     function planOpen(
+         CfdTypes.Order calldata order,
+         uint256 price,
+@@ -63,4 +87,47 @@ contract CfdEnginePlanningReader {
+         return ENGINE.planner().planLiquidation(snap, price);
+     }
+ 
++    /// @dev Commitment needs only its position side and funding/health state. Execution still reads the full snapshot.
++    function _buildRawSnapshot(
++        address account,
++        uint256 poolDepthAssets,
++        bool closeCommit
++    ) private view returns (CfdEnginePlanTypes.RawSnapshot memory snap) {
++        ICfdEngineSettlementHost host = ICfdEngineSettlementHost(address(ENGINE));
++        ICfdEngineAccountActionView engine = ICfdEngineAccountActionView(address(ENGINE));
++        IHousePool pool = IHousePool(host.pool());
++        CfdEngineRawSnapshotLib.loadCore(snap, address(ENGINE), account, pool);
++        snap.lastMarkPrice = engine.lastMarkPrice();
++        snap.lastMarkTime = engine.lastMarkTime();
++
++        // Historical carry uses live cash net of claims and refundable positive VPI, even at hypothetical trade depth.
++        snap.poolCashAssets = pool.totalAssets();
++        uint256 carryDepthAssets = PositionRiskAccountingLib.computeNetPoolDepthAssets(
++            snap.poolCashAssets, snap.totalTraderClaimBalanceAssets, snap.totalPositiveVpiAccruedAssets
++        );
++        ICfdEnginePlanner planner = ENGINE.planner();
++        // Exact enum dispatch selects the exposed side; this is not a target token-balance equality.
++        // slither-disable-next-line incorrect-equality
++        if (!closeCommit || snap.position.side == CfdTypes.Side.LONG) {
++            snap.longSide = CfdEngineRawSnapshotLib.loadSide(
++                address(ENGINE), planner, CfdTypes.Side.LONG, carryDepthAssets, snap.riskParams.baseCarryBps
++            );
++        }
++        // The other exact enum value selects the SHORT borrow-base snapshot.
++        // slither-disable-next-line incorrect-equality
++        if (!closeCommit || snap.position.side == CfdTypes.Side.SHORT) {
++            snap.shortSide = CfdEngineRawSnapshotLib.loadSide(
++                address(ENGINE), planner, CfdTypes.Side.SHORT, carryDepthAssets, snap.riskParams.baseCarryBps
++            );
++        }
++        snap.poolAssets = closeCommit ? snap.poolCashAssets : poolDepthAssets;
++
++        IMarginClearinghouse clearinghouse = IMarginClearinghouse(host.clearinghouse());
++        CfdEngineCollateralSnapshotLib.load(snap, clearinghouse, account, closeCommit);
++
++        if (!closeCommit) {
++            CfdEngineRawSnapshotLib.loadExecutionContext(snap, address(ENGINE));
++        }
++    }
++
+ }
+diff --git a/packages/perps/src/CfdEngineProtocolLens.sol b/packages/perps/src/CfdEngineProtocolLens.sol
+index 134bc599..826bd4e0 100644
+--- a/packages/perps/src/CfdEngineProtocolLens.sol
++++ b/packages/perps/src/CfdEngineProtocolLens.sol
+@@ -7,6 +7,7 @@ import {HousePoolEngineViewTypes} from "@plether/perps/interfaces/HousePoolEngin
+ import {ICfdEngineProtocolLens} from "@plether/perps/interfaces/ICfdEngineProtocolLens.sol";
+ import {ICfdEngineTypes} from "@plether/perps/interfaces/ICfdEngineTypes.sol";
+ import {ProtocolLensViewTypes} from "@plether/perps/interfaces/ProtocolLensViewTypes.sol";
++import {HousePoolAccountingLib} from "@plether/perps/libraries/HousePoolAccountingLib.sol";
+ import {OracleFreshnessPolicyLib} from "@plether/perps/libraries/OracleFreshnessPolicyLib.sol";
+ import {SolvencyAccountingLib} from "@plether/perps/libraries/SolvencyAccountingLib.sol";
+ 
+@@ -33,8 +34,9 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+ 
+     /// @notice Returns the canonical protocol accounting and solvency snapshot.
+     /// @dev Maximum liability is the larger side maximum-profit envelope. Withdrawal reserve is that liability plus all
+-    ///      trader claims and the liability-scaled settlement buffer; free settlement token is pool assets above the reserve; and
+-    ///      effective solvency assets are pool assets net of trader claims. Net physical assets equal canonical pool
++    ///      trader claims, refundable positive lifetime VPI, and the liability-scaled settlement buffer. Free settlement
++    ///      token is pool assets above that reserve; effective solvency assets are pool assets net of trader claims.
++    ///      Net physical assets equal canonical pool
+     ///      assets: treasury clearinghouse balances are separate custody and are reported without subtracting them.
+     ///      `hasLiveLiability` follows nonzero side maximum-profit envelopes rather than raw open interest.
+     /// @return snapshot Protocol-level accounting, liability, claim, and degraded-mode values in 6-decimal settlement token units.
+@@ -50,7 +52,8 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+     /// @dev Physical and net physical assets are current pool `totalAssets`; treasury clearinghouse balances are
+     ///      outside pool custody. Terminal delta, claims, maximum directional liability, open-position
+     ///      status, and book version come from one authenticated Engine snapshot. The supplemental reserve is the
+-    ///      liability-scaled settlement buffer and affects withdrawals without changing terminal NAV.
++    ///      liability-scaled settlement buffer and affects withdrawals without changing terminal NAV. A separately
++    ///      authenticated VPI snapshot supplies refundable pool cash and collectible clearinghouse backing for LP NAV.
+     ///      Mark freshness is required whenever terminal price exposure exists. When gating is required,
+     ///      frozen-market policy uses `fadMaxStaleness`; live policy uses the tighter nonzero engine/pool limit. This
+     ///      function selects a limit but does not itself test the cached mark's age.
+@@ -70,6 +73,8 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+         snapshot.terminalLpPriceDeltaAssets = terminalSnapshot.terminalLpPriceDeltaAssets;
+         snapshot.terminalNavBookVersion = terminalSnapshot.bookVersion;
+         snapshot.traderClaimBalanceAssets = terminalSnapshot.totalTraderClaimsAssets;
++        (snapshot.totalPositiveVpiAccruedAssets, snapshot.totalNegativeVpiAccruedAssets) =
++            engineContract.vpiAccountingSnapshot();
+         snapshot.hasOpenPositions = terminalSnapshot.hasOpenPositions;
+         snapshot.markFreshnessRequired = terminalSnapshot.hasOpenPositions;
+         if (snapshot.markFreshnessRequired) {
+@@ -100,6 +105,29 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+         snapshot.degradedMode = engineContract.degradedMode();
+     }
+ 
++    /// @notice Returns physical cash above current engine reserves and the caller's additional pool reservation.
++    /// @dev Uses live aggregate getters rather than authenticated terminal/VPI snapshots so HousePool can query this
++    ///      during engine settlement. Negative lifetime-VPI backing is clearinghouse custody, not available pool cash.
++    ///      This diagnostic does not apply HousePool's zero-principal protocol-fee policy.
++    /// @param reservedPoolAssets Pending claimant and unassigned assets additionally reserved by HousePool.
++    /// @return Unreserved settlement-token cash in six-decimal units.
++    function getSettlementFreeAssets(
++        uint256 reservedPoolAssets
++    ) external view override returns (uint256) {
++        (uint256 longMaxProfitAssets,,,) = engineContract.sides(0);
++        (uint256 shortMaxProfitAssets,,,) = engineContract.sides(1);
++        HousePoolEngineViewTypes.HousePoolInputSnapshot memory snapshot;
++        snapshot.physicalAssets = engineContract.pool().totalAssets();
++        snapshot.maxLiabilityAssets = SolvencyAccountingLib.getMaxLiability(longMaxProfitAssets, shortMaxProfitAssets);
++        snapshot.traderClaimBalanceAssets = engineContract.totalTraderClaimBalanceAssets();
++        snapshot.totalPositiveVpiAccruedAssets = engineContract.totalPositiveVpiAccruedAssets();
++        snapshot.supplementalReservedAssets = reservedPoolAssets
++            + SolvencyAccountingLib.settlementBufferTargetAssets(
++                snapshot.maxLiabilityAssets, engineContract.settlementBufferBps()
++            );
++        return HousePoolAccountingLib.buildWithdrawalSnapshot(snapshot).freeAssets;
++    }
++
+     /// @notice Assembles protocol accounting from pool, clearinghouse, side, claim, and engine status state.
+     /// @return snapshot Canonical diagnostic accounting snapshot.
+     function _buildProtocolAccountingSnapshot()
+@@ -124,7 +152,9 @@ contract CfdEngineProtocolLens is ICfdEngineProtocolLens {
+         uint256 settlementBufferAssets = SolvencyAccountingLib.settlementBufferTargetAssets(
+             maxLiabilityAssets, engineContract.settlementBufferBps()
+         );
+-        snapshot.withdrawalReservedAssets = solvencyState.withdrawalReservedAssets + settlementBufferAssets;
++        (uint256 positiveVpiAssets,) = engineContract.vpiAccountingSnapshot();
++        snapshot.withdrawalReservedAssets =
++            solvencyState.withdrawalReservedAssets + settlementBufferAssets + positiveVpiAssets;
+         snapshot.freeAssets =
+             poolAssets > snapshot.withdrawalReservedAssets ? poolAssets - snapshot.withdrawalReservedAssets : 0;
+         snapshot.protocolTreasuryBalanceAssets = protocolTreasuryBalanceAssets;
+diff --git a/packages/perps/src/CfdEngineSettlementSidecar.sol b/packages/perps/src/CfdEngineSettlementSidecar.sol
+index 64a4710d..b15a3c02 100644
+--- a/packages/perps/src/CfdEngineSettlementSidecar.sol
++++ b/packages/perps/src/CfdEngineSettlementSidecar.sol
+@@ -2,8 +2,10 @@
+ pragma solidity 0.8.35;
+ 
+ import {CfdEnginePlanTypes} from "@plether/perps/CfdEnginePlanTypes.sol";
++import {CfdEnginePlanningReader} from "@plether/perps/CfdEnginePlanningReader.sol";
+ import {CfdTypes} from "@plether/perps/CfdTypes.sol";
+ import {CfdEngineSettlementTypes} from "@plether/perps/interfaces/CfdEngineSettlementTypes.sol";
++import {ICfdEngineAccountActionView} from "@plether/perps/interfaces/ICfdEngineAccountActionView.sol";
+ import {ICfdEnginePlanner} from "@plether/perps/interfaces/ICfdEnginePlanner.sol";
+ import {ICfdEngineRiskParamsView} from "@plether/perps/interfaces/ICfdEngineRiskParamsView.sol";
+ import {ICfdEngineSettlementHost} from "@plether/perps/interfaces/ICfdEngineSettlementHost.sol";
+@@ -13,108 +15,9 @@ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
+ import {IOrderRouterErrors} from "@plether/perps/interfaces/IOrderRouterErrors.sol";
+ import {CashPriorityLib} from "@plether/perps/libraries/CashPriorityLib.sol";
+-import {CfdEngineCollateralSnapshotLib} from "@plether/perps/libraries/CfdEngineCollateralSnapshotLib.sol";
+ import {OracleFreshnessPolicyLib} from "@plether/perps/libraries/OracleFreshnessPolicyLib.sol";
+ import {OrderSettlementFloorLib} from "@plether/perps/libraries/OrderSettlementFloorLib.sol";
+-import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
+-
+-/// @dev Engine read surface used by account-action methods externalized from the bytecode-constrained host.
+-interface ICfdEngineAccountActionView {
+-
+-    function planningReader() external view returns (address);
+-
+-    function positions(
+-        address account
+-    )
+-        external
+-        view
+-        returns (
+-            uint256 size,
+-            uint256 margin,
+-            uint256 entryPrice,
+-            uint256 maxProfitAssets,
+-            CfdTypes.Side side,
+-            uint64 lastUpdateTime,
+-            int256 vpiAccrued
+-        );
+-
+-    function positionEntryCostAssetAtoms(
+-        address account
+-    ) external view returns (uint256);
+-
+-    function positionCarryState(
+-        address account
+-    ) external view returns (uint256 borrowBaseAssets, uint256 lastCarryIndex, uint64 lastCarryTimestamp);
+-
+-    function sides(
+-        uint256 index
+-    ) external view returns (uint256 maxProfitAssets, uint256 openInterest, uint256 entryNotional, uint256 totalMargin);
+-
+-    function sideBorrowBaseAssets(
+-        uint256 index
+-    ) external view returns (uint256);
+-
+-    function sideCarryIndex(
+-        uint256 index
+-    ) external view returns (uint256);
+-
+-    function sideCarryTimestamp(
+-        uint256 index
+-    ) external view returns (uint64);
+-
+-    function planner() external view returns (address);
+-
+-    function orderRouter() external view returns (address);
+-
+-    function lastMarkPrice() external view returns (uint256);
+-
+-    function lastMarkTime() external view returns (uint64);
+-
+-    function CAP_PRICE() external view returns (uint256);
+-
+-    function traderClaimBalanceAssets(
+-        address account
+-    ) external view returns (uint256);
+-
+-    function unsettledCarryAssets(
+-        address account
+-    ) external view returns (uint256);
+-
+-    function totalTraderClaimBalanceAssets() external view returns (uint256);
+-
+-    function degradedMode() external view returns (bool);
+-
+-    function isFadWindow() external view returns (bool);
+-
+-    function isOracleFrozen() external view returns (bool);
+-
+-    function engineMarkStalenessLimit() external view returns (uint256);
+-
+-    function fadMaxStaleness() external view returns (uint256);
+-
+-    function executionFeeBps() external view returns (uint256);
+-
+-    function frozenCloseSpreadBps() external view returns (uint256);
+-
+-    function settlementBufferBps() external view returns (uint256);
+-
+-    function riskParams()
+-        external
+-        view
+-        returns (
+-            uint256 vpiFactor,
+-            uint256 maxSkewRatio,
+-            uint256 maintMarginBps,
+-            uint256 initMarginBps,
+-            uint256 fadMarginBps,
+-            uint256 baseCarryBps,
+-            uint256 minBountyAssets,
+-            uint256 bountyBps,
+-            uint256 keeperShareBps,
+-            uint256 protocolShareBps
+-        );
+-
+-}
++import {VpiAccrualAccountingLib} from "@plether/perps/libraries/VpiAccrualAccountingLib.sol";
+ 
+ /// @title CfdEngineSettlementSidecar
+ /// @notice Externalized settlement executor for `CfdEngine` open, close, and liquidation flows.
+@@ -155,74 +58,12 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+         address account,
+         uint256 poolDepthAssets
+     ) public view returns (CfdEnginePlanTypes.RawSnapshot memory snap) {
+-        if (msg.sender != ENGINE && msg.sender != ICfdEngineAccountActionView(ENGINE).planningReader()) {
++        // Resolve lazily so sidecar deployment does not depend on calling the host.
++        address reader = ICfdEngineAccountActionView(ENGINE).planningReader();
++        if (msg.sender != ENGINE && msg.sender != reader) {
+             revert CfdEngineSettlementSidecar__Unauthorized();
+         }
+-        return _buildRawSnapshot(account, poolDepthAssets, false);
+-    }
+-
+-    /// @dev Commitment needs only its position side and funding/health state. Execution still reads the full snapshot.
+-    function _buildRawSnapshot(
+-        address account,
+-        uint256 poolDepthAssets,
+-        bool closeCommit
+-    ) private view returns (CfdEnginePlanTypes.RawSnapshot memory snap) {
+-        ICfdEngineSettlementHost host = ICfdEngineSettlementHost(ENGINE);
+-        ICfdEngineAccountActionView engine = ICfdEngineAccountActionView(ENGINE);
+-        (
+-            snap.position.size,
+-            snap.position.margin,
+-            snap.position.entryPrice,
+-            snap.position.maxProfitAssets,
+-            snap.position.side,
+-            snap.position.lastUpdateTime,
+-            snap.position.vpiAccrued
+-        ) = engine.positions(account);
+-        snap.positionEntryCostAssetAtoms = engine.positionEntryCostAssetAtoms(account);
+-        (snap.positionBorrowBaseAssets, snap.positionLastCarryIndex, snap.position.lastCarryTimestamp) =
+-            engine.positionCarryState(account);
+-        snap.account = account;
+-        snap.currentTimestamp = block.timestamp;
+-        snap.lastMarkPrice = engine.lastMarkPrice();
+-        snap.lastMarkTime = engine.lastMarkTime();
+-        snap.riskParams = _loadRiskParams(engine);
+-
+-        // Historical carry uses live assets net of claims, even for commitment or hypothetical trade depth.
+-        IHousePool pool = IHousePool(host.pool());
+-        snap.poolCashAssets = pool.totalAssets();
+-        snap.poolAdditionalReservedAssets =
+-            pool.pendingRecapitalizationAssets() + pool.pendingTradingRevenueAssets() + pool.unassignedAssets();
+-        snap.poolQueuesTradingRevenue = pool.seniorPrincipal() == 0 && pool.juniorPrincipal() == 0;
+-        snap.totalTraderClaimBalanceAssets = engine.totalTraderClaimBalanceAssets();
+-        uint256 carryDepthAssets = PositionRiskAccountingLib.computeNetPoolDepthAssets(
+-            snap.poolCashAssets, snap.totalTraderClaimBalanceAssets
+-        );
+-        // Exact enum dispatch selects the exposed side; this is not a target token-balance equality.
+-        // slither-disable-next-line incorrect-equality
+-        if (!closeCommit || snap.position.side == CfdTypes.Side.LONG) {
+-            snap.longSide = _sideSnapshot(engine, CfdTypes.Side.LONG, carryDepthAssets, snap.riskParams.baseCarryBps);
+-        }
+-        // The other exact enum value selects the SHORT borrow-base snapshot.
+-        // slither-disable-next-line incorrect-equality
+-        if (!closeCommit || snap.position.side == CfdTypes.Side.SHORT) {
+-            snap.shortSide = _sideSnapshot(engine, CfdTypes.Side.SHORT, carryDepthAssets, snap.riskParams.baseCarryBps);
+-        }
+-        snap.poolAssets = closeCommit ? snap.poolCashAssets : poolDepthAssets;
+-
+-        IMarginClearinghouse clearinghouse = IMarginClearinghouse(host.clearinghouse());
+-        CfdEngineCollateralSnapshotLib.load(snap, clearinghouse, account, closeCommit);
+-
+-        snap.unsettledCarryAssets = engine.unsettledCarryAssets(account);
+-        snap.traderClaimBalanceForAccount = engine.traderClaimBalanceAssets(account);
+-        snap.capPrice = engine.CAP_PRICE();
+-        snap.isFadWindow = engine.isFadWindow();
+-        if (!closeCommit) {
+-            snap.degradedMode = engine.degradedMode();
+-            snap.executionFeeBps = engine.executionFeeBps();
+-            snap.settlementBufferBps = engine.settlementBufferBps();
+-            snap.oracleFrozen = engine.isOracleFrozen();
+-            snap.frozenCloseSpreadBps = engine.frozenCloseSpreadBps();
+-        }
++        return CfdEnginePlanningReader(reader).buildRawSnapshot(account, poolDepthAssets, false);
+     }
+ 
+     function _loadRiskParams(
+@@ -231,26 +72,6 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+         params = ICfdEngineRiskParamsView(address(engine)).riskParams();
+     }
+ 
+-    function _sideSnapshot(
+-        ICfdEngineAccountActionView engine,
+-        CfdTypes.Side side,
+-        uint256 poolDepthAssets,
+-        uint256 baseCarryBps
+-    ) private view returns (CfdEnginePlanTypes.SideSnapshot memory snap) {
+-        uint256 index = uint256(side);
+-        (snap.maxProfitAssets, snap.openInterest, snap.entryNotional, snap.totalMargin) = engine.sides(index);
+-        snap.borrowBaseAssets = engine.sideBorrowBaseAssets(index);
+-        snap.carryIndex = ICfdEnginePlanner(engine.planner())
+-            .computeCurrentCarryIndex(
+-                engine.sideCarryIndex(index),
+-                engine.sideCarryTimestamp(index),
+-                block.timestamp,
+-                snap.borrowBaseAssets,
+-                poolDepthAssets,
+-                baseCarryBps
+-            );
+-    }
+-
+     /// @inheritdoc ICfdEngineSettlementSidecar
+     function validateWithdraw(
+         address account
+@@ -338,7 +159,8 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+     ) external onlyEngine returns (CfdEnginePlanTypes.CloseCommitment memory effects) {
+         ICfdEngineSettlementHost host = ICfdEngineSettlementHost(msg.sender);
+         ICfdEngineAccountActionView engine = ICfdEngineAccountActionView(ENGINE);
+-        CfdEnginePlanTypes.RawSnapshot memory snap = _buildRawSnapshot(account, 0, true);
++        CfdEnginePlanTypes.RawSnapshot memory snap =
++            CfdEnginePlanningReader(engine.planningReader()).buildRawSnapshot(account, 0, true);
+         effects = ICfdEnginePlanner(engine.planner()).planCloseCommit(snap, sizeDelta);
+         host.settlementRealizeCarry(account);
+         IMarginClearinghouse clearinghouse = IMarginClearinghouse(host.clearinghouse());
+@@ -373,9 +195,7 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+     function _negativeVpiReserveTarget(
+         int256 vpiAccruedAssets
+     ) private pure returns (uint256 targetAssets) {
+-        if (vpiAccruedAssets < 0) {
+-            targetAssets = uint256(-(vpiAccruedAssets + 1)) + 1;
+-        }
++        (, targetAssets) = VpiAccrualAccountingLib.contribution(vpiAccruedAssets);
+     }
+ 
+     function _liveMark(
+@@ -453,14 +273,8 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+         );
+         if (delta.tradeCostAssets > 0) {
+             uint256 poolCashInflowAssets = uint256(delta.tradeCostAssets) - protocolFeeCreditedAssets;
+-            if (poolCashInflowAssets > 0) {
+-                IHousePool(host.pool())
+-                    .recordClaimantInflow(
+-                        poolCashInflowAssets,
+-                        IHousePool.ClaimantInflowKind.Revenue,
+-                        IHousePool.ClaimantInflowCashMode.CashArrived
+-                    );
+-            }
++            uint256 deferredVpiAssets = delta.posVpiAccruedDelta > 0 ? uint256(delta.posVpiAccruedDelta) : 0;
++            _recordCashInflow(host, poolCashInflowAssets, deferredVpiAssets);
+         }
+ 
+         if (delta.vpiRebateReserveAfterAssets > delta.vpiRebateReserveBeforeAssets) {
+@@ -495,8 +309,13 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+             int256(delta.sideOiIncrease),
+             delta.sideEntryNotionalDelta
+         );
+-        _settleProtocolFeeTopUp(host, delta.executionFeeAssets, protocolFeeCreditedAssets);
+         _writeOpenPosition(host, delta, currentPosition);
++        _settleProtocolFeeTopUp(
++            host,
++            delta.executionFeeAssets > protocolFeeCreditedAssets
++                ? delta.executionFeeAssets - protocolFeeCreditedAssets
++                : 0
++        );
+         _assertRequiredEffectiveAssets(host, delta.requiredEffectiveAssetsAfterAssets);
+     }
+ 
+@@ -601,19 +420,7 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+         );
+         uint256 protocolFeeCreditedAssets = _settleCloseActionCharge(host, clearinghouse, delta);
+ 
+-        uint256 cashArrivedRevenueAssets =
+-            delta.pricePnlPledgeConsumedAssets + delta.actionChargeCollectedAssets - protocolFeeCreditedAssets;
+-        if (cashArrivedRevenueAssets > 0) {
+-            IHousePool(host.pool())
+-                .recordClaimantInflow(
+-                    cashArrivedRevenueAssets,
+-                    IHousePool.ClaimantInflowKind.Revenue,
+-                    IHousePool.ClaimantInflowCashMode.CashArrived
+-                );
+-        }
+-
+-        uint256 feeWithheldAssets = delta.executionFeeAssets - protocolFeeCreditedAssets;
+-        _recordRetainedCloseRevenue(host, delta.actionChargeWithheldAssets - feeWithheldAssets);
++        _recordCloseInflows(host, delta, protocolFeeCreditedAssets);
+ 
+         if (delta.pricePayoutAssets > 0) {
+             host.settlementRecordTraderClaim(delta.account, delta.pricePayoutAssets, !delta.deletePosition);
+@@ -623,10 +430,6 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+             clearinghouse.settleAssets(delta.account, int256(delta.actionRebatePaidAssets));
+         }
+ 
+-        _settleProtocolFeeTopUp(
+-            host, protocolFeeCreditedAssets + delta.protocolFeeTopUpAssets, protocolFeeCreditedAssets
+-        );
+-
+         uint256 marginAfter = clearinghouse.pnlPledgeAssets(delta.account);
+         if (marginAfter != delta.posMarginAfter) {
+             revert CfdEngineSettlementSidecar__SettlementMismatch();
+@@ -652,6 +455,7 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+         if (!delta.deletePosition && delta.liquidationReserveReleaseAssets > 0) {
+             clearinghouse.releaseLiquidationReserve(delta.account, delta.liquidationReserveReleaseAssets);
+         }
++        _settleProtocolFeeTopUp(host, delta.protocolFeeTopUpAssets);
+ 
+         if (delta.closeState.frozenSpreadAssets > 0) {
+             uint256 frozenSpreadPaidAssets = _recoveredFrozenSpreadAssets(delta);
+@@ -763,6 +567,57 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+             );
+     }
+ 
++    /// @dev Deferred VPI cash and collection of an existing VPI receivable are balance changes, not earned intents.
++    function _recordCashInflow(
++        ICfdEngineSettlementHost host,
++        uint256 totalCashAssets,
++        uint256 balanceOnlyAssets
++    ) private {
++        IHousePool pool = IHousePool(host.pool());
++        if (balanceOnlyAssets > 0) {
++            pool.recordClaimantInflow(
++                balanceOnlyAssets,
++                IHousePool.ClaimantInflowKind.BalanceOnly,
++                IHousePool.ClaimantInflowCashMode.CashArrived
++            );
++        }
++        uint256 revenueAssets = totalCashAssets - balanceOnlyAssets;
++        if (revenueAssets > 0) {
++            pool.recordClaimantInflow(
++                revenueAssets, IHousePool.ClaimantInflowKind.Revenue, IHousePool.ClaimantInflowCashMode.CashArrived
++            );
++        }
++    }
++
++    function _recordCloseInflows(
++        ICfdEngineSettlementHost host,
++        CfdEnginePlanTypes.CloseDelta calldata delta,
++        uint256 protocolFeeCreditedAssets
++    ) private {
++        // Canonical proportional removal has the prior accrual's sign and cannot exceed its magnitude.
++        uint256 clawbackAssets = _negativeVpiReserveTarget(delta.posVpiAccruedReduction);
++        _recordCashInflow(
++            host,
++            delta.pricePnlPledgeConsumedAssets + delta.actionChargeCollectedAssets - protocolFeeCreditedAssets,
++            delta.vpiRebateReserveConsumedAssets
++        );
++        uint256 withheldClawbackAssets = clawbackAssets - delta.vpiRebateReserveConsumedAssets;
++        uint256 feeWithheldAssets = delta.executionFeeAssets - protocolFeeCreditedAssets;
++        _recordRetainedCloseRevenue(host, delta.actionChargeWithheldAssets - feeWithheldAssets - withheldClawbackAssets);
++    }
++
++    function _recordLiquidationInflows(
++        ICfdEngineSettlementHost host,
++        CfdEnginePlanTypes.LiquidationDelta calldata delta,
++        uint256 seizedAssets
++    ) private {
++        (,,,,,, int256 accruedVpiAssets) = ICfdEngineAccountActionView(address(host)).positions(delta.account);
++        uint256 withheldClawbackAssets =
++            _negativeVpiReserveTarget(accruedVpiAssets) - delta.vpiRebateReserveConsumedAssets;
++        _recordCashInflow(host, seizedAssets + delta.actionChargeCollectedAssets, delta.vpiRebateReserveConsumedAssets);
++        _recordRetainedCloseRevenue(host, delta.actionChargeWithheldAssets - withheldClawbackAssets);
++    }
++
+     /// @notice Applies the live liquidation settlement plan produced by the planner.
+     /// @dev Callable only by `ENGINE`. The host must supply a liquidatable delta
+     ///      consistent with live state; this function neither checks `delta.liquidatable` nor recomputes the plan. It
+@@ -833,16 +688,7 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+         if (seizedAssets != delta.settlementSeizedAssets) {
+             revert CfdEngineSettlementSidecar__SettlementMismatch();
+         }
+-        uint256 cashArrivedRevenueAssets = seizedAssets + delta.actionChargeCollectedAssets;
+-        if (cashArrivedRevenueAssets > 0) {
+-            IHousePool(host.pool())
+-                .recordClaimantInflow(
+-                    cashArrivedRevenueAssets,
+-                    IHousePool.ClaimantInflowKind.Revenue,
+-                    IHousePool.ClaimantInflowCashMode.CashArrived
+-                );
+-        }
+-        _recordRetainedCloseRevenue(host, delta.actionChargeWithheldAssets);
++        _recordLiquidationInflows(host, delta, seizedAssets);
+ 
+         if (delta.freshTraderPayoutAssets > 0) {
+             host.settlementRecordTraderClaim(delta.account, delta.freshTraderPayoutAssets, false);
+@@ -900,24 +746,18 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+     /// @dev The top-up is capped by both the requested shortfall and current free pool cash, then paid to the clearinghouse
+     ///      and credited to the host's protocol-treasury account.
+     /// @param host Bound engine settlement host.
+-    /// @param amountAssets Total protocol-fee amount intended to be credited.
+-    /// @param clearinghouseCreditedAssets Portion already credited from clearinghouse cash collection.
++    /// @param requestedPoolFundingAssets Outstanding protocol-fee amount requested from pool cash.
+     function _settleProtocolFeeTopUp(
+         ICfdEngineSettlementHost host,
+-        uint256 amountAssets,
+-        uint256 clearinghouseCreditedAssets
++        uint256 requestedPoolFundingAssets
+     ) private {
+-        if (clearinghouseCreditedAssets > amountAssets) {
+-            clearinghouseCreditedAssets = amountAssets;
+-        }
+-        uint256 poolFundedAssets = amountAssets - clearinghouseCreditedAssets;
+-        if (poolFundedAssets == 0) {
++        if (requestedPoolFundingAssets == 0) {
+             return;
+         }
+ 
+         IHousePool pool = IHousePool(host.pool());
+         uint256 freeCashAssets = pool.getSettlementFreeAssets();
+-        uint256 topUpAssets = poolFundedAssets < freeCashAssets ? poolFundedAssets : freeCashAssets;
++        uint256 topUpAssets = requestedPoolFundingAssets < freeCashAssets ? requestedPoolFundingAssets : freeCashAssets;
+         if (topUpAssets == 0) {
+             return;
+         }
+diff --git a/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol b/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
+index 0f24bc0c..dacc171b 100644
+--- a/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
++++ b/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
+@@ -13,6 +13,7 @@ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
+ import {CfdEngineCollateralSnapshotLib} from "@plether/perps/libraries/CfdEngineCollateralSnapshotLib.sol";
+ import {CfdEnginePlanLib} from "@plether/perps/libraries/CfdEnginePlanLib.sol";
++import {CfdEngineRawSnapshotLib} from "@plether/perps/libraries/CfdEngineRawSnapshotLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
+ 
+ /// @dev Permissionless Engine read surface used to build policy-evaluation snapshots.
+@@ -81,6 +82,10 @@ interface ICfdOrderPolicyEngineView {
+ 
+     function totalTraderClaimBalanceAssets() external view returns (uint256);
+ 
++    function totalPositiveVpiAccruedAssets() external view returns (uint256);
++
++    function totalNegativeVpiAccruedAssets() external view returns (uint256);
++
+     function degradedMode() external view returns (bool);
+ 
+     function CAP_PRICE() external view returns (uint256);
+@@ -207,73 +212,26 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         uint256 poolDepthAssets,
+         uint256 poolCashAssets
+     ) internal view returns (CfdEnginePlanTypes.RawSnapshot memory snapshot) {
+-        (
+-            snapshot.position.size,
+-            snapshot.position.margin,
+-            snapshot.position.entryPrice,
+-            snapshot.position.maxProfitAssets,
+-            snapshot.position.side,
+-            snapshot.position.lastUpdateTime,
+-            snapshot.position.vpiAccrued
+-        ) = engine.positions(account);
+-        snapshot.positionEntryCostAssetAtoms = engine.positionEntryCostAssetAtoms(account);
+-        (snapshot.positionBorrowBaseAssets, snapshot.positionLastCarryIndex, snapshot.position.lastCarryTimestamp) =
+-            engine.positionCarryState(account);
+-
+-        snapshot.account = account;
+-        snapshot.currentTimestamp = block.timestamp;
++        IHousePool pool = IHousePool(engine.pool());
++        CfdEngineRawSnapshotLib.loadCore(snapshot, address(engine), account, pool);
+         snapshot.lastMarkPrice = engine.lastMarkPrice();
+         snapshot.lastMarkTime = engine.lastMarkTime();
+-        snapshot.riskParams = engine.riskParams();
+ 
+         snapshot.poolCashAssets = poolCashAssets;
+-        IHousePool pool = IHousePool(engine.pool());
+-        snapshot.poolAdditionalReservedAssets =
+-            pool.pendingRecapitalizationAssets() + pool.pendingTradingRevenueAssets() + pool.unassignedAssets();
+-        snapshot.poolQueuesTradingRevenue = pool.seniorPrincipal() == 0 && pool.juniorPrincipal() == 0;
+-        snapshot.totalTraderClaimBalanceAssets = engine.totalTraderClaimBalanceAssets();
+         uint256 carryDepthAssets = PositionRiskAccountingLib.computeNetPoolDepthAssets(
+-            snapshot.poolCashAssets, snapshot.totalTraderClaimBalanceAssets
++            snapshot.poolCashAssets, snapshot.totalTraderClaimBalanceAssets, snapshot.totalPositiveVpiAccruedAssets
++        );
++        snapshot.longSide = CfdEngineRawSnapshotLib.loadSide(
++            address(engine), planner, CfdTypes.Side.LONG, carryDepthAssets, snapshot.riskParams.baseCarryBps
++        );
++        snapshot.shortSide = CfdEngineRawSnapshotLib.loadSide(
++            address(engine), planner, CfdTypes.Side.SHORT, carryDepthAssets, snapshot.riskParams.baseCarryBps
+         );
+-        snapshot.longSide =
+-            _sideSnapshot(engine, planner, CfdTypes.Side.LONG, carryDepthAssets, snapshot.riskParams.baseCarryBps);
+-        snapshot.shortSide =
+-            _sideSnapshot(engine, planner, CfdTypes.Side.SHORT, carryDepthAssets, snapshot.riskParams.baseCarryBps);
+         snapshot.poolAssets = poolDepthAssets;
+ 
+         IMarginClearinghouse clearinghouse = IMarginClearinghouse(engine.clearinghouse());
+         CfdEngineCollateralSnapshotLib.load(snapshot, clearinghouse, account, false);
+-
+-        snapshot.unsettledCarryAssets = engine.unsettledCarryAssets(account);
+-        snapshot.traderClaimBalanceForAccount = engine.traderClaimBalanceAssets(account);
+-        snapshot.degradedMode = engine.degradedMode();
+-        snapshot.capPrice = engine.CAP_PRICE();
+-        snapshot.executionFeeBps = engine.executionFeeBps();
+-        snapshot.settlementBufferBps = engine.settlementBufferBps();
+-        snapshot.isFadWindow = engine.isFadWindow();
+-        snapshot.oracleFrozen = engine.isOracleFrozen();
+-        snapshot.frozenCloseSpreadBps = engine.frozenCloseSpreadBps();
+-    }
+-
+-    function _sideSnapshot(
+-        ICfdOrderPolicyEngineView engine,
+-        ICfdEnginePlanner planner,
+-        CfdTypes.Side side,
+-        uint256 poolDepthAssets,
+-        uint256 baseCarryBps
+-    ) private view returns (CfdEnginePlanTypes.SideSnapshot memory snapshot) {
+-        uint256 index = uint256(side);
+-        (snapshot.maxProfitAssets, snapshot.openInterest, snapshot.entryNotional, snapshot.totalMargin) =
+-            engine.sides(index);
+-        snapshot.borrowBaseAssets = engine.sideBorrowBaseAssets(index);
+-        snapshot.carryIndex = planner.computeCurrentCarryIndex(
+-            engine.sideCarryIndex(index),
+-            engine.sideCarryTimestamp(index),
+-            block.timestamp,
+-            snapshot.borrowBaseAssets,
+-            poolDepthAssets,
+-            baseCarryBps
+-        );
++        CfdEngineRawSnapshotLib.loadExecutionContext(snapshot, address(engine));
+     }
+ 
+     function _requireValidOpenDelta(
+diff --git a/packages/perps/src/HousePool.sol b/packages/perps/src/HousePool.sol
+index fceb093d..f59e0c68 100644
+--- a/packages/perps/src/HousePool.sol
++++ b/packages/perps/src/HousePool.sol
+@@ -24,7 +24,6 @@ import {HousePoolSeniorCapacityLib} from "@plether/perps/libraries/HousePoolSeni
+ import {HousePoolTrancheGateLib} from "@plether/perps/libraries/HousePoolTrancheGateLib.sol";
+ import {HousePoolWaterfallAccountingLib} from "@plether/perps/libraries/HousePoolWaterfallAccountingLib.sol";
+ import {HousePoolWithdrawalPreviewLib} from "@plether/perps/libraries/HousePoolWithdrawalPreviewLib.sol";
+-import {SolvencyAccountingLib} from "@plether/perps/libraries/SolvencyAccountingLib.sol";
+ 
+ /// @dev Pool-only queue hooks implemented by both asynchronous tranche vaults.
+ interface ITrancheVaultEpochSettlement {
+@@ -617,7 +616,8 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+     ///      settlement sidecar may record revenue; recapitalization is engine-only. `CashArrived` increments
+     ///      `accountedAssets`, whereas `AlreadyRetained` only routes ownership. This function never transfers or
+     ///      verifies raw settlement token. Recapitalization is queued for claimant routing; revenue is explicitly queued when
+-    ///      both stored tranche principals are zero. A zero amount is a no-op.
++    ///      both stored tranche principals are zero. Balance-only cash never adds pending claimant value because its
++    ///      ownership is already represented by the lifetime-VPI NAV adjustment. A zero amount is a no-op.
+     /// @param amount settlement token amount to route through claimant accounting (6 decimals)
+     /// @param kind Economic source bucket for the claimant inflow
+     /// @param cashMode Whether the inflow arrived with this call or was already retained by the pool
+@@ -641,9 +641,10 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+             accountedAssets += amount;
+         }
+ 
+-        if (kind == IHousePool.ClaimantInflowKind.Recapitalization) {
+-            _recordPendingClaimantInflow(kind, amount);
+-        } else if (seniorPrincipal + juniorPrincipal == 0) {
++        if (
++            kind == IHousePool.ClaimantInflowKind.Recapitalization
++                || (kind == IHousePool.ClaimantInflowKind.Revenue && seniorPrincipal + juniorPrincipal == 0)
++        ) {
+             _recordPendingClaimantInflow(kind, amount);
+         }
+ 
+@@ -1229,8 +1230,8 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+ 
+     /// @notice Returns canonical settlement token not reserved for protocol or exceptional claimant obligations.
+     /// @dev Starts from `totalAssets()` and reserves the larger directional position liability, realized trader
+-    ///      claims, supplemental engine reserves, pending claimant inflows, and unassigned assets. This accounting
+-    ///      view does not itself apply degraded-mode or mark-freshness liveness gates.
++    ///      claims, refundable positive VPI, supplemental engine reserves, pending claimant inflows, and unassigned
++    ///      assets. This accounting view does not itself apply degraded-mode or mark-freshness liveness gates.
+     /// @return Free settlement token available to the tranche withdrawal waterfall (6 decimals)
+     function getFreeAssets() public view returns (uint256) {
+         return _getWithdrawalSnapshot().freeAssets;
+@@ -1238,20 +1239,14 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+ 
+     /// @inheritdoc IHousePool
+     /// @dev Reads live side aggregates because the terminal-NAV lens rejects reads during engine settlement.
+-    ///      At rest, the same reserve components and withdrawal-snapshot arithmetic back `getFreeAssets()`.
++    ///      Positive lifetime VPI remains reserved; negative VPI backing is not cash. Returns zero while both stored
++    ///      tranche principals are zero so a fee top-up cannot consume value awaiting claimant ownership.
+     function getSettlementFreeAssets() public view override returns (uint256) {
+-        (uint256 longMaxProfitAssets,,,) = ENGINE.sides(0);
+-        (uint256 shortMaxProfitAssets,,,) = ENGINE.sides(1);
+-        uint256 maxLiabilityAssets =
+-            longMaxProfitAssets > shortMaxProfitAssets ? longMaxProfitAssets : shortMaxProfitAssets;
+-
+-        HousePoolEngineViewTypes.HousePoolInputSnapshot memory accountingSnapshot;
+-        accountingSnapshot.physicalAssets = totalAssets();
+-        accountingSnapshot.maxLiabilityAssets = maxLiabilityAssets;
+-        accountingSnapshot.traderClaimBalanceAssets = ENGINE.totalTraderClaimBalanceAssets();
+-        accountingSnapshot.supplementalReservedAssets =
+-            SolvencyAccountingLib.settlementBufferTargetAssets(maxLiabilityAssets, ENGINE.settlementBufferBps());
+-        return _buildWithdrawalSnapshot(accountingSnapshot, unassignedAssets, _pendingClaimantBucketAssets()).freeAssets;
++        if (seniorPrincipal + juniorPrincipal == 0) {
++            return 0;
++        }
++        return CfdEngineProtocolLens(address(ENGINE_PROTOCOL_LENS))
++            .getSettlementFreeAssets(unassignedAssets + _pendingClaimantBucketAssets());
+     }
+ 
+     /// @notice Returns the current stored senior principal that pool liquidity permits withdrawing.
+diff --git a/packages/perps/src/PositionProtectionBook.sol b/packages/perps/src/PositionProtectionBook.sol
+index 08359c0f..c2f8936b 100644
+--- a/packages/perps/src/PositionProtectionBook.sol
++++ b/packages/perps/src/PositionProtectionBook.sol
+@@ -17,6 +17,7 @@ import {IPositionProtectionViews} from "@plether/perps/interfaces/IPositionProte
+ import {PositionProtectionTypes} from "@plether/perps/interfaces/PositionProtectionTypes.sol";
+ import {ExecutionBlockNumberLib} from "@plether/perps/libraries/ExecutionBlockNumberLib.sol";
+ import {OracleFreshnessPolicyLib} from "@plether/perps/libraries/OracleFreshnessPolicyLib.sol";
++import {VpiAccrualAccountingLib} from "@plether/perps/libraries/VpiAccrualAccountingLib.sol";
+ 
+ /// @notice Narrow engine view surface used by position-protection actions and lifecycle validation.
+ interface IPositionProtectionEngine is ICfdEngineRiskParamsView {
+@@ -975,9 +976,7 @@ contract PositionProtectionBook is IPositionProtectionBook, IOrderRouterErrors,
+     function _negativeVpiReserveTarget(
+         int256 vpiAccruedAssets
+     ) private pure returns (uint256 targetAssets) {
+-        if (vpiAccruedAssets < 0) {
+-            targetAssets = uint256(-(vpiAccruedAssets + 1)) + 1;
+-        }
++        (, targetAssets) = VpiAccrualAccountingLib.contribution(vpiAccruedAssets);
+     }
+ 
+     function _ownedActiveProtection(
+diff --git a/packages/perps/src/interfaces/HousePoolEngineViewTypes.sol b/packages/perps/src/interfaces/HousePoolEngineViewTypes.sol
+index 1fe56277..65d8b53f 100644
+--- a/packages/perps/src/interfaces/HousePoolEngineViewTypes.sol
++++ b/packages/perps/src/interfaces/HousePoolEngineViewTypes.sol
+@@ -18,6 +18,9 @@ library HousePoolEngineViewTypes {
+     /// @param terminalLpPriceDeltaAssets Signed terminal mark-to-close delta attributable to LPs.
+     /// @param terminalNavBookVersion Monotonic terminal-NAV book version captured with the engine snapshot.
+     /// @param traderClaimBalanceAssets Aggregate unpaid trader claims senior to fresh discretionary payouts.
++    /// @param totalPositiveVpiAccruedAssets Refundable lifetime VPI held by the pool; excluded from LP NAV and cash.
++    /// @param totalNegativeVpiAccruedAssets Negative lifetime VPI backed by clearinghouse reserves; included in LP NAV
++    ///        as a collectible receivable, but unavailable to fund withdrawals until collected.
+     /// @param hasOpenPositions Whether either side has nonzero open interest.
+     /// @param markFreshnessRequired Whether any open position requires a fresh mark, including zero-profit endpoints.
+     /// @param maxMarkStaleness Maximum permitted mark age for the active calendar regime, in seconds; zero when
+@@ -30,6 +33,8 @@ library HousePoolEngineViewTypes {
+         int256 terminalLpPriceDeltaAssets;
+         uint64 terminalNavBookVersion;
+         uint256 traderClaimBalanceAssets;
++        uint256 totalPositiveVpiAccruedAssets;
++        uint256 totalNegativeVpiAccruedAssets;
+         bool hasOpenPositions;
+         bool markFreshnessRequired;
+         uint256 maxMarkStaleness;
+diff --git a/packages/perps/src/interfaces/ICfdEngineAccountActionView.sol b/packages/perps/src/interfaces/ICfdEngineAccountActionView.sol
+new file mode 100644
+index 00000000..58498ee7
+--- /dev/null
++++ b/packages/perps/src/interfaces/ICfdEngineAccountActionView.sol
+@@ -0,0 +1,106 @@
++// SPDX-License-Identifier: AGPL-3.0
++pragma solidity 0.8.35;
++
++import {CfdTypes} from "@plether/perps/CfdTypes.sol";
++
++/// @dev Engine read surface used by account-action methods externalized from the bytecode-constrained host.
++interface ICfdEngineAccountActionView {
++
++    function planningReader() external view returns (address);
++
++    function positions(
++        address account
++    )
++        external
++        view
++        returns (
++            uint256 size,
++            uint256 margin,
++            uint256 entryPrice,
++            uint256 maxProfitAssets,
++            CfdTypes.Side side,
++            uint64 lastUpdateTime,
++            int256 vpiAccrued
++        );
++
++    function positionEntryCostAssetAtoms(
++        address account
++    ) external view returns (uint256);
++
++    function positionCarryState(
++        address account
++    ) external view returns (uint256 borrowBaseAssets, uint256 lastCarryIndex, uint64 lastCarryTimestamp);
++
++    function sides(
++        uint256 index
++    ) external view returns (uint256 maxProfitAssets, uint256 openInterest, uint256 entryNotional, uint256 totalMargin);
++
++    function sideBorrowBaseAssets(
++        uint256 index
++    ) external view returns (uint256);
++
++    function sideCarryIndex(
++        uint256 index
++    ) external view returns (uint256);
++
++    function sideCarryTimestamp(
++        uint256 index
++    ) external view returns (uint64);
++
++    function planner() external view returns (address);
++
++    function orderRouter() external view returns (address);
++
++    function lastMarkPrice() external view returns (uint256);
++
++    function lastMarkTime() external view returns (uint64);
++
++    function CAP_PRICE() external view returns (uint256);
++
++    function traderClaimBalanceAssets(
++        address account
++    ) external view returns (uint256);
++
++    function unsettledCarryAssets(
++        address account
++    ) external view returns (uint256);
++
++    function totalTraderClaimBalanceAssets() external view returns (uint256);
++
++    function totalPositiveVpiAccruedAssets() external view returns (uint256);
++
++    function totalNegativeVpiAccruedAssets() external view returns (uint256);
++
++    function degradedMode() external view returns (bool);
++
++    function isFadWindow() external view returns (bool);
++
++    function isOracleFrozen() external view returns (bool);
++
++    function engineMarkStalenessLimit() external view returns (uint256);
++
++    function fadMaxStaleness() external view returns (uint256);
++
++    function executionFeeBps() external view returns (uint256);
++
++    function frozenCloseSpreadBps() external view returns (uint256);
++
++    function settlementBufferBps() external view returns (uint256);
++
++    function riskParams()
++        external
++        view
++        returns (
++            uint256 vpiFactor,
++            uint256 maxSkewRatio,
++            uint256 maintMarginBps,
++            uint256 initMarginBps,
++            uint256 fadMarginBps,
++            uint256 baseCarryBps,
++            uint256 minBountyAssets,
++            uint256 bountyBps,
++            uint256 keeperShareBps,
++            uint256 protocolShareBps
++        );
++
++}
+diff --git a/packages/perps/src/interfaces/ICfdEngineCore.sol b/packages/perps/src/interfaces/ICfdEngineCore.sol
+index 83715c83..c638bee3 100644
+--- a/packages/perps/src/interfaces/ICfdEngineCore.sol
++++ b/packages/perps/src/interfaces/ICfdEngineCore.sol
+@@ -143,6 +143,16 @@ interface ICfdEngineCore is ICfdEngineTypes {
+     /// @return Aggregate senior HousePool payout liability in settlement token
+     function totalTraderClaimBalanceAssets() external view returns (uint256);
+ 
++    /// @notice Gross deferred positive VPI, in settlement token; readable during settlement.
++    function totalPositiveVpiAccruedAssets() external view returns (uint256);
++
++    /// @notice Gross negative accrued VPI backed by dedicated clearinghouse reserves, in settlement token.
++    function totalNegativeVpiAccruedAssets() external view returns (uint256);
++
++    /// @notice Returns stable deferred-positive and backed-negative VPI totals, in settlement token.
++    /// @dev Reverts while an accounting mutation is in progress; raw aggregate getters remain available to settlement.
++    function vpiAccountingSnapshot() external view returns (uint256 positiveVpiAssets, uint256 negativeVpiAssets);
++
+     /// @notice Liquidates an undercollateralized position.
+     /// @dev Callable only by the router. Settlement deletes the full position, routes losses or surplus, credits the
+     ///      keeper internally, and can latch degraded mode if post-operation adjusted solvency is negative.
+diff --git a/packages/perps/src/interfaces/ICfdEngineLens.sol b/packages/perps/src/interfaces/ICfdEngineLens.sol
+index 6c881a40..81444152 100644
+--- a/packages/perps/src/interfaces/ICfdEngineLens.sol
++++ b/packages/perps/src/interfaces/ICfdEngineLens.sol
+@@ -129,8 +129,8 @@ interface ICfdEngineLens {
+ 
+     /// @notice Simulates a close/decrease at caller-supplied pool depth.
+     /// @dev Treats `poolDepthAssets` as both solvency assets and available pool cash; it does not read hypothetical token
+-    ///      custody or mutate protocol state. Carry-index projection still uses live effective HousePool assets. The
+-    ///      execution price is clamped to the engine cap.
++    ///      custody or mutate protocol state. Carry-index projection uses live HousePool cash net of trader claims
++    ///      and refundable positive VPI. The execution price is clamped to the engine cap.
+     /// @param account Account whose position would be closed
+     /// @param sizeDelta Position size to close (18 decimals)
+     /// @param oraclePrice Candidate execution price (8 decimals)
+@@ -169,7 +169,7 @@ interface ICfdEngineLens {
+     /// @notice Simulates liquidation at caller-supplied pool depth.
+     /// @dev Models pending-bounty forfeiture and treats the supplied depth as both solvency assets and pool cash; it
+     ///      does not mutate queues or custody and does not validate oracle freshness. Carry-index projection still uses
+-    ///      live effective HousePool assets.
++    ///      live HousePool cash net of trader claims and refundable positive VPI.
+     /// @param account Account whose position would be tested
+     /// @param oraclePrice Candidate liquidation execution price (8 decimals)
+     /// @param poolDepthAssets Caller-supplied hypothetical solvency assets and available cash in settlement token
+diff --git a/packages/perps/src/interfaces/ICfdEngineProtocolLens.sol b/packages/perps/src/interfaces/ICfdEngineProtocolLens.sol
+index 7e4d68f0..eda622a7 100644
+--- a/packages/perps/src/interfaces/ICfdEngineProtocolLens.sol
++++ b/packages/perps/src/interfaces/ICfdEngineProtocolLens.sol
+@@ -23,9 +23,9 @@ interface ICfdEngineProtocolLens {
+         returns (ProtocolLensViewTypes.ProtocolAccountingSnapshot memory snapshot);
+ 
+     /// @notice Builds the HousePool accounting snapshot against a caller-supplied freshness limit.
+-    /// @dev Reports custody-capped `HousePool.totalAssets()` plus one authenticated Engine terminal-NAV snapshot:
+-    ///      signed LP terminal delta, trader claims, larger-side maximum liability, book version, and position flags.
+-    ///      Supplemental reserve is the liability-scaled settlement buffer. Open positions require freshness; frozen
++    /// @dev Reports custody-capped `HousePool.totalAssets()` plus authenticated Engine price and VPI snapshots:
++    ///      signed LP terminal delta, trader claims, both gross accrued VPI amounts, larger-side maximum liability,
++    ///      book version, and position flags. Supplemental reserve is the liability-scaled settlement buffer. Open positions require freshness; frozen
+     ///      mode uses `fadMaxStaleness`, while live policy selects the tighter nonzero engine/pool limit. This function
+     ///      selects but does not test the age.
+     /// @param markStalenessLimit Pool-configured live mark age limit in seconds; zero delegates to the engine limit
+@@ -34,6 +34,12 @@ interface ICfdEngineProtocolLens {
+         uint256 markStalenessLimit
+     ) external view returns (HousePoolEngineViewTypes.HousePoolInputSnapshot memory snapshot);
+ 
++    /// @notice Returns physical pool cash after current withdrawal reserves and a caller-supplied pool reservation.
++    /// @dev Used during engine settlement; excludes refundable positive VPI and does not include receivable backing.
++    function getSettlementFreeAssets(
++        uint256 reservedPoolAssets
++    ) external view returns (uint256);
++
+     /// @notice Returns HousePool-facing runtime status sourced from the engine.
+     /// @return snapshot Current cached mark publish time plus oracle-frozen and degraded-mode flags
+     function getHousePoolStatusSnapshot()
+diff --git a/packages/perps/src/interfaces/ICfdEngineSettlementHost.sol b/packages/perps/src/interfaces/ICfdEngineSettlementHost.sol
+index de168ed3..fceb040e 100644
+--- a/packages/perps/src/interfaces/ICfdEngineSettlementHost.sol
++++ b/packages/perps/src/interfaces/ICfdEngineSettlementHost.sol
+@@ -29,6 +29,12 @@ interface ICfdEngineSettlementHost {
+     /// @return Aggregate senior HousePool payout liability in settlement token
+     function totalTraderClaimBalanceAssets() external view returns (uint256);
+ 
++    /// @notice Gross deferred positive VPI, in settlement token; readable during settlement.
++    function totalPositiveVpiAccruedAssets() external view returns (uint256);
++
++    /// @notice Gross negative accrued VPI backed by dedicated clearinghouse reserves, in settlement token.
++    function totalNegativeVpiAccruedAssets() external view returns (uint256);
++
+     /// @notice Applies a newer mark price and advances carry.
+     /// @dev A mark whose publish time is not strictly newer than the cached time is a no-op. A strictly newer mark
+     ///      advances both side carry indexes to the current block timestamp and replaces the cached price and time.
+@@ -92,7 +98,7 @@ interface ICfdEngineSettlementHost {
+     ) external;
+ 
+     /// @notice Writes the post-settlement position state.
+-    /// @dev Replaces all stored fields and refreshes the position and aggregate side carry borrow-base accounting.
++    /// @dev Replaces all stored fields and refreshes gross signed-VPI totals and position/aggregate carry borrow bases.
+     /// @param account Position account to write
+     /// @param position New stored position state from the settlement sidecar
+     function settlementWritePosition(
+@@ -101,7 +107,7 @@ interface ICfdEngineSettlementHost {
+     ) external;
+ 
+     /// @notice Deletes an account position.
+-    /// @dev Removes the position's contribution from aggregate side carry borrow base before deleting storage.
++    /// @dev Removes the position's contributions from gross signed-VPI totals and aggregate side carry borrow base.
+     /// @param account Position account to delete
+     function settlementDeletePosition(
+         address account
+diff --git a/packages/perps/src/interfaces/IHousePool.sol b/packages/perps/src/interfaces/IHousePool.sol
+index a9b934aa..a72ab864 100644
+--- a/packages/perps/src/interfaces/IHousePool.sol
++++ b/packages/perps/src/interfaces/IHousePool.sol
+@@ -12,7 +12,10 @@ interface IHousePool {
+         /// @notice Trading, carry, or spread revenue owned by tranche claimants.
+         Revenue,
+         /// @notice Owner-funded value routed as claimant equity restoration without minting LP shares.
+-        Recapitalization
++        Recapitalization,
++        /// @notice Cash recognition whose ownership is already represented by a lifetime-VPI NAV adjustment.
++        ///         Never queues a second pending revenue or recapitalization entitlement.
++        BalanceOnly
+     }
+ 
+     /// @notice Whether claimant inflow accounting should recognize newly arrived cash.
+@@ -225,7 +228,7 @@ interface IHousePool {
+ 
+     /// @notice Emitted when claimant-owned revenue or recapitalization is routed into pool accounting.
+     /// @param caller Authorized engine or settlement sidecar that recorded the inflow.
+-    /// @param kind Revenue or recapitalization ownership bucket.
++    /// @param kind Revenue, recapitalization, or balance-only cash recognition.
+     /// @param cashMode Whether canonical accounted assets increased or cash was already retained.
+     /// @param amountAssets Routed claimant value in settlement token.
+     event ClaimantInflowAccounted(
+@@ -265,6 +268,8 @@ interface IHousePool {
+     function totalAssets() external view returns (uint256);
+ 
+     /// @notice Cash above all current engine and pool reserves, safe to query during engine settlement.
++    /// @dev Returns zero while both stored tranche principals are zero; diagnostic free-cash views retain their
++    ///      physical reserve calculation regardless of this protocol-fee eligibility rule.
+     /// @return Unreserved settlement token available for a protocol-fee top-up.
+     function getSettlementFreeAssets() external view returns (uint256);
+ 
+@@ -311,7 +316,8 @@ interface IHousePool {
+     ///      `CashArrived` increments canonical accounted assets but does not transfer tokens, so the caller must have
+     ///      already delivered the matching settlement token. `AlreadyRetained` only routes ownership for value already held by
+     ///      the pool. Revenue is quarantined when no tranche principal exists; recapitalization is always queued for
+-    ///      explicit waterfall reconciliation.
++    ///      explicit waterfall reconciliation. `BalanceOnly` recognizes cash without adding pending claimant value:
++    ///      its ownership is already represented by the lifetime-VPI adjustment in canonical LP NAV.
+     /// @param amount settlement token amount to route through claimant accounting (6 decimals)
+     /// @param kind Economic source bucket for the claimant inflow
+     /// @param cashMode Whether to recognize newly arrived cash or only route value already in canonical pool assets
+diff --git a/packages/perps/src/interfaces/ProtocolLensViewTypes.sol b/packages/perps/src/interfaces/ProtocolLensViewTypes.sol
+index 4b4736db..955d9edc 100644
+--- a/packages/perps/src/interfaces/ProtocolLensViewTypes.sol
++++ b/packages/perps/src/interfaces/ProtocolLensViewTypes.sol
+@@ -12,8 +12,8 @@ library ProtocolLensViewTypes {
+     ///        separately in the clearinghouse and must not be subtracted again; trader claims are also separate.
+     /// @param maxLiabilityAssets Larger of the long-side and short-side maximum-profit envelopes.
+     /// @param effectiveSolvencyAssets Pool assets after aggregate trader claims, floored at zero.
+-    /// @param withdrawalReservedAssets Maximum position liability, aggregate trader claims, and settlement buffer.
+-    /// @param freeAssets Pool assets above maximum position liability, aggregate trader claims, and settlement buffer.
++    /// @param withdrawalReservedAssets Maximum position liability, trader claims, settlement buffer, and refundable VPI.
++    /// @param freeAssets Pool assets above the physical withdrawal reserve; negative VPI backing is not pool cash.
+     /// @param protocolTreasuryBalanceAssets Settlement credited to the protocol treasury in the clearinghouse.
+     /// @param totalTraderClaimBalanceAssets Aggregate unpaid trader claims.
+     /// @param degradedMode Whether the engine has entered insolvency-protection mode.
+diff --git a/packages/perps/src/libraries/CfdEnginePlanLib.sol b/packages/perps/src/libraries/CfdEnginePlanLib.sol
+index b576415e..ee01c941 100644
+--- a/packages/perps/src/libraries/CfdEnginePlanLib.sol
++++ b/packages/perps/src/libraries/CfdEnginePlanLib.sol
+@@ -13,6 +13,7 @@ import {MarginClearinghouseAccountingLib} from "@plether/perps/libraries/MarginC
+ import {OpenAccountingLib} from "@plether/perps/libraries/OpenAccountingLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
+ import {SolvencyAccountingLib} from "@plether/perps/libraries/SolvencyAccountingLib.sol";
++import {VpiAccrualAccountingLib} from "@plether/perps/libraries/VpiAccrualAccountingLib.sol";
+ 
+ /// @title CfdEnginePlanLib
+ /// @notice Pure accounting and validation plans for the CfdEngine plan-to-apply architecture.
+@@ -48,10 +49,7 @@ library CfdEnginePlanLib {
+     function _negativeVpiReserveTarget(
+         int256 vpiAccruedAssets
+     ) private pure returns (uint256 targetAssets) {
+-        if (vpiAccruedAssets < 0) {
+-            // This form also supports `type(int256).min` without negating it directly.
+-            targetAssets = uint256(-(vpiAccruedAssets + 1)) + 1;
+-        }
++        (, targetAssets) = VpiAccrualAccountingLib.contribution(vpiAccruedAssets);
+     }
+ 
+     /// @notice Projects release of no-longer-required VPI backing into an account-bucket snapshot.
+@@ -340,6 +338,18 @@ library CfdEnginePlanLib {
+             return _numericOpenFailure(delta);
+         }
+ 
++        {
++            (bool aggregateVpiFits,,) = VpiAccrualAccountingLib.tryReplace(
++                effectiveSnap.totalPositiveVpiAccruedAssets,
++                effectiveSnap.totalNegativeVpiAccruedAssets,
++                effectiveSnap.position.vpiAccrued,
++                effectiveSnap.position.vpiAccrued + openState.vpiAssets
++            );
++            if (!aggregateVpiFits) {
++                return _numericOpenFailure(delta);
++            }
++        }
++
+         delta.vpiRebateReserveBeforeAssets = effectiveSnap.vpiRebateReserveAssets;
+         if (delta.vpiRebateReserveBeforeAssets < _negativeVpiReserveTarget(effectiveSnap.position.vpiAccrued)) {
+             delta.revertCode = CfdEnginePlanTypes.OpenRevertCode.VPI_REBATE_RESERVE_UNFUNDED;
+@@ -445,8 +455,9 @@ library CfdEnginePlanLib {
+         CfdTypes.Order memory order,
+         CfdEnginePlanTypes.OpenDelta memory delta
+     ) private pure {
+-        uint256 netDepthAssets =
+-            PositionRiskAccountingLib.computeNetPoolDepthAssets(snap.poolAssets, snap.totalTraderClaimBalanceAssets);
++        uint256 netDepthAssets = PositionRiskAccountingLib.computeNetPoolDepthAssets(
++            snap.poolAssets, snap.totalTraderClaimBalanceAssets, snap.totalPositiveVpiAccruedAssets
++        );
+         if (netDepthAssets == 0) {
+             delta.revertCode = CfdEnginePlanTypes.OpenRevertCode.SOLVENCY_EXCEEDED;
+             return;
+@@ -690,11 +701,11 @@ library CfdEnginePlanLib {
+     /// @notice Applies the effective-asset requirement when a planned open preserves protected settlement headroom.
+     /// @dev The selected side copies are increased by the delta. Current assets use `snap.poolCashAssets`; the physical
+     ///      asset delta reflects the fee actually credited from trade cost and affordable post-open pool cash. Trader
+-    ///      claims and pending payouts are unchanged. The protected buffer is liability-scaled and rounded up. This
+-    ///      helper writes the required effective-asset target into `delta` on success.
++    ///      claims and pending payouts are unchanged. Positive accrued VPI is protected alongside the liability-scaled
++    ///      buffer. This helper writes the required claims-net effective-asset target into `delta` on success.
+     /// @param snap Current pool, claim, degradation, and side-liability snapshot.
+     /// @param delta Partially built open delta with side and economic changes.
+-    /// @return satisfied Whether projected effective assets cover liability and the configured settlement buffer.
++    /// @return satisfied Whether projected effective assets cover liability, positive accrued VPI, and settlement buffer.
+     function _applyOpenSettlementBufferAfterPlan(
+         CfdEnginePlanTypes.RawSnapshot memory snap,
+         CfdEnginePlanTypes.OpenDelta memory delta
+@@ -732,8 +743,8 @@ library CfdEnginePlanLib {
+             }
+             poolCashBeforeTopUp = snap.poolCashAssets - rebateAssets;
+         }
+-        uint256 newRevenueReserveAssets =
+-            snap.poolQueuesTradingRevenue && cashDeltaBeforeTopUp > 0 ? uint256(cashDeltaBeforeTopUp) : 0;
++        uint256 positiveVpiAfterAssets =
++            _positiveVpiAfterPositionChange(snap, snap.position.vpiAccrued + delta.posVpiAccruedDelta);
+         uint256 feeShortfallAssets = delta.executionFeeAssets - directlyCreditedAssets;
+         uint256 topUpAssets = feeShortfallAssets == 0
+             ? 0
+@@ -744,7 +755,7 @@ library CfdEnginePlanLib {
+                     poolCashBeforeTopUp,
+                     postMaxLiability,
+                     snap.totalTraderClaimBalanceAssets,
+-                    newRevenueReserveAssets
++                    positiveVpiAfterAssets
+                 )
+             );
+         if (cashDeltaBeforeTopUp < type(int256).min + int256(topUpAssets)) {
+@@ -767,11 +778,14 @@ library CfdEnginePlanLib {
+             }),
+             snap.degradedMode
+         );
+-        satisfied = SolvencyAccountingLib.hasRequiredSettlementBuffer(
+-            result.effectiveAssetsAfterAssets, result.maxLiabilityAfterAssets, snap.settlementBufferBps
+-        );
++        satisfied = result.effectiveAssetsAfterAssets >= positiveVpiAfterAssets
++            && SolvencyAccountingLib.hasRequiredSettlementBuffer(
++                result.effectiveAssetsAfterAssets - positiveVpiAfterAssets,
++                result.maxLiabilityAfterAssets,
++                snap.settlementBufferBps
++            );
+         if (satisfied) {
+-            delta.requiredEffectiveAssetsAfterAssets = result.maxLiabilityAfterAssets
++            delta.requiredEffectiveAssetsAfterAssets = positiveVpiAfterAssets + result.maxLiabilityAfterAssets
+                 + SolvencyAccountingLib.settlementBufferTargetAssets(
+                     result.maxLiabilityAfterAssets, snap.settlementBufferBps
+                 );
+@@ -994,7 +1008,7 @@ library CfdEnginePlanLib {
+         return delta;
+     }
+ 
+-    /// @dev Mirrors HousePool's live settlement reserve after the close side delta and cash movements preceding
++    /// @dev Mirrors HousePool's live settlement reserve after the close side/VPI deltas and cash movements preceding
+     ///      the protocol-fee top-up. Fresh trader payouts and rebates retain their separate cash-priority policy.
+     function _freePoolCashForProtocolFee(
+         CfdEnginePlanTypes.RawSnapshot memory snap,
+@@ -1005,30 +1019,48 @@ library CfdEnginePlanLib {
+         uint256 maxLiabilityAssets = SolvencyAccountingLib.getMaxLiabilityAfterClose(
+             snap.longSide.maxProfitAssets, snap.shortSide.maxProfitAssets, delta.side, delta.posMaxProfitReduction
+         );
+-        uint256 newRevenueReserveAssets;
+-        if (snap.poolQueuesTradingRevenue) {
+-            uint256 cashArrivedRevenueAssets = delta.pricePnlPledgeConsumedAssets + delta.actionChargeCollectedAssets
+-                - delta.actionProtocolFeeCreditedAssets;
+-            uint256 retainedRevenueAssets =
+-                delta.actionChargeWithheldAssets - (delta.executionFeeAssets - delta.actionProtocolFeeCreditedAssets);
+-            newRevenueReserveAssets = cashArrivedRevenueAssets + retainedRevenueAssets;
+-        }
+         return _freePoolCashAfterLiabilityReserves(
+-            snap, poolCashAssets, maxLiabilityAssets, traderClaimsAssets, newRevenueReserveAssets
++            snap,
++            poolCashAssets,
++            maxLiabilityAssets,
++            traderClaimsAssets,
++            _positiveVpiAfterPositionChange(snap, snap.position.vpiAccrued - delta.posVpiAccruedReduction)
+         );
+     }
+ 
+-    /// @dev Matches HousePool's settlement-free cash reserve after a projected side update and queued revenue.
++    /// @notice Replaces the current position's positive contribution for a projected cash reserve.
++    /// @dev Open planning checks aggregate replacement before reaching this helper. Closing only removes the
++    ///      proportional prior contribution, so canonical snapshots cannot increase or underflow the total.
++    function _positiveVpiAfterPositionChange(
++        CfdEnginePlanTypes.RawSnapshot memory snap,
++        int256 nextVpiAccruedAssets
++    ) private pure returns (uint256) {
++        (uint256 oldPositiveAssets,) = VpiAccrualAccountingLib.contribution(snap.position.vpiAccrued);
++        (uint256 newPositiveAssets,) = VpiAccrualAccountingLib.contribution(nextVpiAccruedAssets);
++        return snap.totalPositiveVpiAccruedAssets - oldPositiveAssets + newPositiveAssets;
++    }
++
++    /// @dev Matches HousePool's settlement fee budget after a projected side and positive-VPI update.
+     function _freePoolCashAfterLiabilityReserves(
+         CfdEnginePlanTypes.RawSnapshot memory snap,
+         uint256 poolCashAssets,
+         uint256 maxLiabilityAssets,
+         uint256 traderClaimsAssets,
+-        uint256 newRevenueReserveAssets
++        uint256 positiveVpiAfterAssets
+     ) private pure returns (uint256) {
++        // With no claimed tranche capital, reconciliation must assign finalized equity before treasury top-ups.
++        // There is no unpaid-fee ledger: the uncollected top-up is forgone for this action.
++        if (snap.poolQueuesTradingRevenue) {
++            return 0;
++        }
++        // Deduct the new reservation separately so an exhausted budget cannot overflow a reserve sum.
++        if (poolCashAssets <= positiveVpiAfterAssets) {
++            return 0;
++        }
++        poolCashAssets -= positiveVpiAfterAssets;
+         uint256 reservedAssets = maxLiabilityAssets + traderClaimsAssets
+             + SolvencyAccountingLib.settlementBufferTargetAssets(maxLiabilityAssets, snap.settlementBufferBps)
+-            + snap.poolAdditionalReservedAssets + newRevenueReserveAssets;
++            + snap.poolAdditionalReservedAssets;
+         return poolCashAssets > reservedAssets ? poolCashAssets - reservedAssets : 0;
+     }
+ 
+@@ -1049,8 +1081,8 @@ library CfdEnginePlanLib {
+                 ? delta.priceGainAssets
+                 : delta.actionChargeAssessedAssets;
+             delta.actionChargeToCollectAssets = delta.actionChargeAssessedAssets - delta.actionChargeWithheldAssets;
+-            uint256 vpiClawbackAssets =
+-                _negativeVpiReserveTarget(snap.position.vpiAccrued) - delta.vpiRebateReserveAfterAssets;
++            // Canonical proportional removal has the prior accrual's sign and cannot exceed its magnitude.
++            uint256 vpiClawbackAssets = _negativeVpiReserveTarget(delta.posVpiAccruedReduction);
+             vpiClawbackWithheldAssets = delta.actionChargeWithheldAssets < vpiClawbackAssets
+                 ? delta.actionChargeWithheldAssets
+                 : vpiClawbackAssets;
+@@ -1066,11 +1098,10 @@ library CfdEnginePlanLib {
+         uint256 executionFeeEligibleAssets = nonClawbackWithheldAssets + nonVpiReserveCollectedAssets;
+         delta.executionFeeAssets =
+             cs.executionFeeAssets < executionFeeEligibleAssets ? cs.executionFeeAssets : executionFeeEligibleAssets;
+-        uint256 feeWithheldAssets =
+-            delta.executionFeeAssets < nonClawbackWithheldAssets ? delta.executionFeeAssets : nonClawbackWithheldAssets;
+-        uint256 feeToCollectAssets = delta.executionFeeAssets - feeWithheldAssets;
+-        delta.actionProtocolFeeCreditedAssets =
+-            feeToCollectAssets < nonVpiReserveCollectedAssets ? feeToCollectAssets : nonVpiReserveCollectedAssets;
++        // The eligibility cap already bounds this remainder by non-VPI collected cash.
++        delta.actionProtocolFeeCreditedAssets = delta.executionFeeAssets > nonClawbackWithheldAssets
++            ? delta.executionFeeAssets - nonClawbackWithheldAssets
++            : 0;
+     }
+ 
+     function _postCloseHealthy(
+@@ -1337,7 +1368,7 @@ library CfdEnginePlanLib {
+                 preSkewAssets: preSkewAssets,
+                 postSkewAssets: postSkewAssets,
+                 poolDepthAssets: PositionRiskAccountingLib.computeNetPoolDepthAssets(
+-                    snap.poolAssets, snap.totalTraderClaimBalanceAssets
++                    snap.poolAssets, snap.totalTraderClaimBalanceAssets, snap.totalPositiveVpiAccruedAssets
+                 ),
+                 vpiFactor: snap.riskParams.vpiFactor,
+                 frozenCloseSpreadBps: snap.frozenCloseSpreadBps,
+diff --git a/packages/perps/src/libraries/CfdEngineRawSnapshotLib.sol b/packages/perps/src/libraries/CfdEngineRawSnapshotLib.sol
+new file mode 100644
+index 00000000..1992b903
+--- /dev/null
++++ b/packages/perps/src/libraries/CfdEngineRawSnapshotLib.sol
+@@ -0,0 +1,91 @@
++// SPDX-License-Identifier: AGPL-3.0
++pragma solidity 0.8.35;
++
++import {CfdEnginePlanTypes} from "@plether/perps/CfdEnginePlanTypes.sol";
++import {CfdTypes} from "@plether/perps/CfdTypes.sol";
++import {ICfdEngineAccountActionView} from "@plether/perps/interfaces/ICfdEngineAccountActionView.sol";
++import {ICfdEnginePlanner} from "@plether/perps/interfaces/ICfdEnginePlanner.sol";
++import {ICfdEngineRiskParamsView} from "@plether/perps/interfaces/ICfdEngineRiskParamsView.sol";
++import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
++
++/// @notice Shared field loaders for engine planning and diagnostic snapshots.
++/// @dev Callers select cash and pricing depth, mark context, collateral source, and carry projection policy.
++library CfdEngineRawSnapshotLib {
++
++    function loadCore(
++        CfdEnginePlanTypes.RawSnapshot memory snap,
++        address engineAddress,
++        address account,
++        IHousePool pool
++    ) internal view {
++        ICfdEngineAccountActionView engine = ICfdEngineAccountActionView(engineAddress);
++        snap.position = _position(engine, account);
++        snap.positionEntryCostAssetAtoms = engine.positionEntryCostAssetAtoms(account);
++        (snap.positionBorrowBaseAssets, snap.positionLastCarryIndex, snap.position.lastCarryTimestamp) =
++            engine.positionCarryState(account);
++        snap.account = account;
++        snap.currentTimestamp = block.timestamp;
++        snap.riskParams = ICfdEngineRiskParamsView(engineAddress).riskParams();
++        snap.poolAdditionalReservedAssets =
++            pool.pendingRecapitalizationAssets() + pool.pendingTradingRevenueAssets() + pool.unassignedAssets();
++        snap.poolQueuesTradingRevenue = pool.seniorPrincipal() == 0 && pool.juniorPrincipal() == 0;
++        snap.totalTraderClaimBalanceAssets = engine.totalTraderClaimBalanceAssets();
++        snap.totalPositiveVpiAccruedAssets = engine.totalPositiveVpiAccruedAssets();
++        snap.totalNegativeVpiAccruedAssets = engine.totalNegativeVpiAccruedAssets();
++        snap.unsettledCarryAssets = engine.unsettledCarryAssets(account);
++        snap.traderClaimBalanceForAccount = engine.traderClaimBalanceAssets(account);
++        snap.capPrice = engine.CAP_PRICE();
++        snap.isFadWindow = engine.isFadWindow();
++    }
++
++    function loadExecutionContext(
++        CfdEnginePlanTypes.RawSnapshot memory snap,
++        address engineAddress
++    ) internal view {
++        ICfdEngineAccountActionView engine = ICfdEngineAccountActionView(engineAddress);
++        snap.degradedMode = engine.degradedMode();
++        snap.executionFeeBps = engine.executionFeeBps();
++        snap.settlementBufferBps = engine.settlementBufferBps();
++        snap.oracleFrozen = engine.isOracleFrozen();
++        snap.frozenCloseSpreadBps = engine.frozenCloseSpreadBps();
++    }
++
++    function loadSideState(
++        address engineAddress,
++        CfdTypes.Side side
++    ) internal view returns (CfdEnginePlanTypes.SideSnapshot memory snap) {
++        ICfdEngineAccountActionView engine = ICfdEngineAccountActionView(engineAddress);
++        uint256 index = uint256(side);
++        (snap.maxProfitAssets, snap.openInterest, snap.entryNotional, snap.totalMargin) = engine.sides(index);
++        snap.borrowBaseAssets = engine.sideBorrowBaseAssets(index);
++    }
++
++    function loadSide(
++        address engineAddress,
++        ICfdEnginePlanner planner,
++        CfdTypes.Side side,
++        uint256 carryDepthAssets,
++        uint256 baseCarryBps
++    ) internal view returns (CfdEnginePlanTypes.SideSnapshot memory snap) {
++        snap = loadSideState(engineAddress, side);
++        ICfdEngineAccountActionView engine = ICfdEngineAccountActionView(engineAddress);
++        uint256 index = uint256(side);
++        snap.carryIndex = planner.computeCurrentCarryIndex(
++            engine.sideCarryIndex(index),
++            engine.sideCarryTimestamp(index),
++            block.timestamp,
++            snap.borrowBaseAssets,
++            carryDepthAssets,
++            baseCarryBps
++        );
++    }
++
++    function _position(
++        ICfdEngineAccountActionView engine,
++        address account
++    ) private view returns (CfdTypes.Position memory pos) {
++        (pos.size, pos.margin, pos.entryPrice, pos.maxProfitAssets, pos.side, pos.lastUpdateTime, pos.vpiAccrued) =
++            engine.positions(account);
++    }
++
++}
+diff --git a/packages/perps/src/libraries/HousePoolAccountingLib.sol b/packages/perps/src/libraries/HousePoolAccountingLib.sol
+index 4ac36963..d4b2f4d2 100644
+--- a/packages/perps/src/libraries/HousePoolAccountingLib.sol
++++ b/packages/perps/src/libraries/HousePoolAccountingLib.sol
+@@ -12,7 +12,7 @@ library HousePoolAccountingLib {
+     /// @notice Conservative pool cash available for LP withdrawal after senior protocol reservations.
+     /// @param physicalAssets Canonical physical pool assets.
+     /// @param maxLiability Maximum side-liability envelope.
+-    /// @param reserved Sum of max liability, outstanding trader claims, and supplemental reservation.
++    /// @param reserved Sum of max liability, trader claims, refundable positive VPI, and supplemental reservation.
+     /// @param freeAssets Physical assets above `reserved`, floored at zero.
+     struct WithdrawalSnapshot {
+         uint256 physicalAssets;
+@@ -21,9 +21,9 @@ library HousePoolAccountingLib {
+         uint256 freeAssets;
+     }
+ 
+-    /// @notice Pool assets distributable to tranche claims after trader claims and the canonical terminal delta.
+-    /// @param distributable Terminal LP equity after trader claims and the signed delta, floored at zero.
+-    /// @param deficit Trader claims and terminal payables above physical assets and terminal receivables.
++    /// @notice Pool assets distributable to tranche claims after price and backed lifetime-VPI adjustments.
++    /// @param distributable Terminal LP equity after claims, the signed price delta, and lifetime VPI, floored at zero.
++    /// @param deficit Trader claims and terminal payables above physical assets and collectible receivables.
+     struct ReconcileSnapshot {
+         uint256 distributable;
+         uint256 deficit;
+@@ -39,7 +39,8 @@ library HousePoolAccountingLib {
+ 
+     /// @notice Builds the base withdrawal reserve and free-cash snapshot.
+     /// @dev `reserved` uses the engine maximum-profit envelope rather than an MtM liability and includes the engine's
+-    ///      supplemental protected headroom. Free cash saturates at zero when reservations equal or exceed assets.
++    ///      supplemental protected headroom and refundable positive lifetime VPI. Negative VPI backing remains in
++    ///      clearinghouse custody and is not withdrawal cash. Free cash saturates at zero when reservations cover assets.
+     ///      Callers may layer additional reservations on the result.
+     /// @param engineSnapshot Engine-supplied physical assets and liability reservations.
+     /// @return snapshot Withdrawal accounting values in 6-decimal settlement token.
+@@ -49,19 +50,20 @@ library HousePoolAccountingLib {
+         snapshot.physicalAssets = engineSnapshot.physicalAssets;
+         snapshot.maxLiability = engineSnapshot.maxLiabilityAssets;
+         snapshot.reserved = engineSnapshot.maxLiabilityAssets + engineSnapshot.traderClaimBalanceAssets
+-            + engineSnapshot.supplementalReservedAssets;
++            + engineSnapshot.supplementalReservedAssets + engineSnapshot.totalPositiveVpiAccruedAssets;
+         snapshot.freeAssets =
+             snapshot.physicalAssets > snapshot.reserved ? snapshot.physicalAssets - snapshot.reserved : 0;
+     }
+ 
+     /// @notice Builds the single canonical terminal-NAV snapshot shared by LP entry and exit pricing.
+     /// @param engineSnapshot Engine accounting inputs.
+-    /// @return snapshot Terminal LP equity and explicit deficit after claims and the signed terminal delta.
++    /// @return snapshot Terminal LP equity and explicit deficit after claims, terminal price PnL, and signed accrued VPI.
+     function buildReconcileSnapshot(
+         HousePoolEngineViewTypes.HousePoolInputSnapshot memory engineSnapshot
+     ) internal pure returns (ReconcileSnapshot memory snapshot) {
+-        uint256 terminalAssets = engineSnapshot.physicalAssets;
+-        uint256 terminalLiabilities = engineSnapshot.traderClaimBalanceAssets;
++        uint256 terminalAssets = engineSnapshot.physicalAssets + engineSnapshot.totalNegativeVpiAccruedAssets;
++        uint256 terminalLiabilities =
++            engineSnapshot.traderClaimBalanceAssets + engineSnapshot.totalPositiveVpiAccruedAssets;
+         int256 terminalDelta = engineSnapshot.terminalLpPriceDeltaAssets;
+         if (terminalDelta >= 0) {
+             terminalAssets += uint256(terminalDelta);
+diff --git a/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol b/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol
+index 5b21c6fc..cc7417d6 100644
+--- a/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol
++++ b/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol
+@@ -37,7 +37,7 @@ library HousePoolReconcilePlanLib {
+     ///      the pending-revenue routing rules. Otherwise the waterfall is reconciled against distributable value net of
+     ///      unassigned assets. Subtractions saturate at zero; coupon arithmetic rounds down.
+     /// @param state Current waterfall principal, unassigned assets, and senior/junior share supplies.
+-    /// @param snapshot Terminal distributable assets and deficit derived from physical assets, claims, and price PnL.
++    /// @param snapshot Terminal distributable assets and deficit after claims, price PnL, and signed accrued VPI.
+     /// @param pendingBucketAssets Settleable pending claimant assets already represented in `snapshot.distributable` and
+     ///        therefore reserved from ordinary waterfall reconciliation.
+     /// @param seniorRateBps Annualized senior coupon rate in basis points.
+diff --git a/packages/perps/src/libraries/PositionRiskAccountingLib.sol b/packages/perps/src/libraries/PositionRiskAccountingLib.sol
+index aa8868e4..5e2829fa 100644
+--- a/packages/perps/src/libraries/PositionRiskAccountingLib.sol
++++ b/packages/perps/src/libraries/PositionRiskAccountingLib.sol
+@@ -15,14 +15,16 @@ library PositionRiskAccountingLib {
+     /// @notice Basis-point scale and maximum modeled pool utilization.
+     uint256 internal constant UTILIZATION_BPS = 10_000;
+ 
+-    /// @notice Returns economic pool depth after reserving outstanding trader claims.
++    /// @notice Returns economic pool depth after reserving trader claims and refundable positive VPI.
+     /// @dev Physical assets remain gross in custody and solvency snapshots. Only carry, skew and VPI use this depth;
+     ///      open-position liabilities and the settlement buffer are not deducted again.
+     function computeNetPoolDepthAssets(
+         uint256 physicalAssets,
+-        uint256 traderClaimsAssets
++        uint256 traderClaimsAssets,
++        uint256 positiveVpiAccruedAssets
+     ) internal pure returns (uint256) {
+-        return physicalAssets > traderClaimsAssets ? physicalAssets - traderClaimsAssets : 0;
++        uint256 assetsAfterClaims = physicalAssets > traderClaimsAssets ? physicalAssets - traderClaimsAssets : 0;
++        return assetsAfterClaims > positiveVpiAccruedAssets ? assetsAfterClaims - positiveVpiAccruedAssets : 0;
+     }
+ 
+     /// @notice Price-risk state for one position at a supplied collateral and margin policy.
+@@ -56,7 +58,7 @@ library PositionRiskAccountingLib {
+     /// @dev Returns zero for zero borrow base. A positive borrow base against zero pool assets is treated as 100%
+     ///      utilization. Otherwise division rounds down before the 10,000-bps cap is applied.
+     /// @param borrowBaseAssets LP-backed amount using pool capacity.
+-    /// @param poolAssets Economic pool depth after reserving outstanding trader claims.
++    /// @param poolAssets Economic pool depth after reserving trader claims and refundable positive VPI.
+     /// @return utilizationBps Utilization in basis points, within `[0, 10_000]`.
+     function computeBorrowUtilizationBps(
+         uint256 borrowBaseAssets,
+@@ -83,7 +85,7 @@ library PositionRiskAccountingLib {
+     /// @param previousTimestamp Timestamp through which `storedIndex` has accrued, in Unix seconds.
+     /// @param currentTimestamp Timestamp to accrue through, in Unix seconds.
+     /// @param borrowBaseAssets Aggregate LP-funded borrow base during the interval.
+-    /// @param poolAssets Economic pool depth after reserving outstanding trader claims.
++    /// @param poolAssets Economic pool depth after reserving trader claims and refundable positive VPI.
+     /// @param baseCarryBps Annualized rate at full utilization, in basis points.
+     /// @return index Current cumulative carry index, scaled by 1e18 and rounded down at the increment.
+     function computeCurrentCarryIndex(
+diff --git a/packages/perps/src/libraries/VpiAccrualAccountingLib.sol b/packages/perps/src/libraries/VpiAccrualAccountingLib.sol
+new file mode 100644
+index 00000000..8f8c9ec1
+--- /dev/null
++++ b/packages/perps/src/libraries/VpiAccrualAccountingLib.sol
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: AGPL-3.0
++pragma solidity 0.8.35;
++
++/// @title VpiAccrualAccountingLib
++/// @notice Tracks deferred positive VPI and reserve-backed negative VPI across live positions.
++/// @dev All values use settlement token atoms with 6 decimals. Separate unsigned totals avoid signed aggregate overflow.
++library VpiAccrualAccountingLib {
++
++    /// @notice Returns one position's contribution to each gross VPI aggregate.
++    /// @dev Supports the entire int256 domain, including its minimum value.
++    function contribution(
++        int256 accruedAssets
++    ) internal pure returns (uint256 positiveAssets, uint256 negativeAssets) {
++        if (accruedAssets > 0) {
++            positiveAssets = uint256(accruedAssets);
++        } else if (accruedAssets < 0) {
++            negativeAssets = uint256(-(accruedAssets + 1)) + 1;
++        }
++    }
++
++    /// @notice Preflights replacing one position's signed VPI contribution in the gross aggregates.
++    /// @dev Returns false if the prior contribution is absent or either resulting total overflows uint256.
++    function tryReplace(
++        uint256 positiveTotalAssets,
++        uint256 negativeTotalAssets,
++        int256 previousAccruedAssets,
++        int256 nextAccruedAssets
++    ) internal pure returns (bool valid, uint256 nextPositiveTotalAssets, uint256 nextNegativeTotalAssets) {
++        (uint256 previousPositiveAssets, uint256 previousNegativeAssets) = contribution(previousAccruedAssets);
++        (uint256 nextPositiveAssets, uint256 nextNegativeAssets) = contribution(nextAccruedAssets);
++        if (positiveTotalAssets < previousPositiveAssets || negativeTotalAssets < previousNegativeAssets) {
++            return (false, 0, 0);
++        }
++        unchecked {
++            uint256 remainingPositiveAssets = positiveTotalAssets - previousPositiveAssets;
++            uint256 remainingNegativeAssets = negativeTotalAssets - previousNegativeAssets;
++            nextPositiveTotalAssets = remainingPositiveAssets + nextPositiveAssets;
++            nextNegativeTotalAssets = remainingNegativeAssets + nextNegativeAssets;
++            valid = nextPositiveTotalAssets >= remainingPositiveAssets
++                && nextNegativeTotalAssets >= remainingNegativeAssets;
++        }
++    }
++
++}

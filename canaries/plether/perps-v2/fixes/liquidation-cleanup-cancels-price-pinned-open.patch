@@ -1,0 +1,662 @@
+diff --git a/packages/perps/src/CfdEngineLens.sol b/packages/perps/src/CfdEngineLens.sol
+index 07438a99..b562b96c 100644
+--- a/packages/perps/src/CfdEngineLens.sol
++++ b/packages/perps/src/CfdEngineLens.sol
+@@ -189,8 +189,8 @@ contract CfdEngineLens is ICfdEngineLens {
+     }
+ 
+     /// @notice Previews full liquidation using current pool assets as both accounting depth and available cash.
+-    /// @dev The oracle price is capped at `CAP_PRICE`. The lens hypothetically forfeits the account's router execution-
+-    ///      bounty reserve before planning, matching terminal liquidation reachability. It performs no oracle freshness,
++    /// @dev The oracle price is capped at `CAP_PRICE`. The lens hypothetically forfeits only close and protection
++    ///      bounties before planning, preserving queued opening bounties. It performs no oracle freshness,
+     ///      publish-time, or router authorization validation. An account without a position returns a nonliquidatable
+     ///      preview with only the capped oracle price populated. An underfunded negative-VPI reserve makes planning
+     ///      revert instead of returning a liquidatable preview. This kernel preview omits risk-off refunds;
+@@ -217,7 +217,7 @@ contract CfdEngineLens is ICfdEngineLens {
+         }
+         CfdEnginePlanTypes.RawSnapshot memory snap = _buildRawSnapshot(account, engineContract.pool().totalAssets());
+         _applyRouterRiskOffRefunds(snap, preview);
+-        _applyLiquidationPreviewForfeiture(snap);
++        _applyLiquidationPreviewForfeiture(snap, preview.riskOffCutoff);
+         preview.liquidation = _liquidationPreviewFromSnapshot(snap, oraclePrice);
+     }
+ 
+@@ -613,7 +613,7 @@ contract CfdEngineLens is ICfdEngineLens {
+         }
+ 
+         CfdEnginePlanTypes.RawSnapshot memory snap = _buildRawSnapshot(account, poolDepthAssets);
+-        _applyLiquidationPreviewForfeiture(snap);
++        _applyLiquidationPreviewForfeiture(snap, 0);
+         return _liquidationPreviewFromSnapshot(snap, oraclePrice);
+     }
+ 
+@@ -751,14 +751,36 @@ contract CfdEngineLens is ICfdEngineLens {
+         snap.frozenCloseSpreadBps = engineContract.frozenCloseSpreadBps();
+     }
+ 
+-    /// @notice Adjusts a memory snapshot for execution-bounty value forfeited before liquidation settlement.
+-    /// @dev Does nothing without a nonzero bounty reserve. The debit and lock release are capped
++    /// @notice Adjusts a memory snapshot for close and protection bounties forfeited before liquidation.
++    /// @dev Excludes opening bounties that survive risk-off cleanup. The debit and lock release are capped
+     ///      by the corresponding snapshot buckets and no live state is changed.
+     /// @param snap Snapshot mutated in memory before liquidation planning.
++    /// @param riskOffCutoff Opening orders at or below this cutoff were already refunded in the projected snapshot.
+     function _applyLiquidationPreviewForfeiture(
+-        CfdEnginePlanTypes.RawSnapshot memory snap
+-    ) internal pure {
+-        uint256 forfeitedAssets = snap.protectedExecutionBountyAssets;
++        CfdEnginePlanTypes.RawSnapshot memory snap,
++        uint64 riskOffCutoff
++    ) internal view {
++        if (snap.protectedExecutionBountyAssets == 0) {
++            return;
++        }
++        ILiquidationPreviewRouter router = ILiquidationPreviewRouter(engineContract.orderRouter());
++        uint256 survivingOpenBounties;
++        uint256 remaining = router.pendingOrderCounts(snap.account);
++        for (uint64 orderId = router.accountHeadOrderId(snap.account); orderId != 0;) {
++            if (remaining == 0) {
++                revert CfdEngineLens__InvalidRouterQueue();
++            }
++            --remaining;
++            (IOrderRouterAccounting.PendingOrderView memory pending, uint64 next) = router.getPendingOrderView(orderId);
++            if (!pending.isClose && (riskOffCutoff == 0 || orderId > riskOffCutoff)) {
++                survivingOpenBounties += pending.executionBountyAssets;
++            }
++            orderId = next;
++        }
++        if (survivingOpenBounties > snap.protectedExecutionBountyAssets) {
++            revert CfdEngineLens__InvalidRouterQueue();
++        }
++        uint256 forfeitedAssets = snap.protectedExecutionBountyAssets - survivingOpenBounties;
+         if (forfeitedAssets == 0) {
+             return;
+         }
+@@ -775,7 +797,7 @@ contract CfdEngineLens is ICfdEngineLens {
+         snap.lockedBuckets.totalLockedMarginAssets -= releasedReserveAssets;
+         snap.actionReserveAssets =
+             snap.actionReserveAssets > releasedReserveAssets ? snap.actionReserveAssets - releasedReserveAssets : 0;
+-        snap.protectedExecutionBountyAssets = 0;
++        snap.protectedExecutionBountyAssets = survivingOpenBounties;
+         uint256 accountReserveReleaseAssets = releasedReserveAssets;
+         if (accountReserveReleaseAssets > snap.accountBuckets.otherLockedMarginAssets) {
+             accountReserveReleaseAssets = snap.accountBuckets.otherLockedMarginAssets;
+diff --git a/packages/perps/src/CfdEngineOpenQuoter.sol b/packages/perps/src/CfdEngineOpenQuoter.sol
+index ec35128e..48fcb91e 100644
+--- a/packages/perps/src/CfdEngineOpenQuoter.sol
++++ b/packages/perps/src/CfdEngineOpenQuoter.sol
+@@ -327,9 +327,7 @@ contract CfdEngineOpenQuoter {
+ 
+         uint256 minVpiIncrease =
+             minVpiReserve > ctx.snap.vpiRebateReserveAssets ? minVpiReserve - ctx.snap.vpiRebateReserveAssets : 0;
+-        uint256 minVpiFromPledge = minVpiIncrease > cost.resultingFreeSettlementAssets
+-            ? minVpiIncrease - cost.resultingFreeSettlementAssets
+-            : 0;
++        uint256 minVpiFromPledge = CfdEnginePlanLib.vpiReserveFromNewPledge(cost, minVpiIncrease);
+         totalNotionalFloor = (ctx.currentLots + low) * ctx.price;
+         uint256 minLiquidationReserve = Math.max(
+             Math.mulDiv(totalNotionalFloor, ctx.snap.riskParams.bountyBps, 10_000), ctx.snap.riskParams.minBountyAssets
+diff --git a/packages/perps/src/CfdEnginePlanTypes.sol b/packages/perps/src/CfdEnginePlanTypes.sol
+index 2ddbb348..b5f20494 100644
+--- a/packages/perps/src/CfdEnginePlanTypes.sol
++++ b/packages/perps/src/CfdEnginePlanTypes.sol
+@@ -184,7 +184,7 @@ library CfdEnginePlanTypes {
+         INVALID_SIZE_QUANTUM,
+         /// @notice Order-supplied margin cannot fund the position's required dedicated liquidation reserve.
+         LIQUIDATION_RESERVE_UNFUNDED,
+-        /// @notice Existing VPI backing is deficient, or free settlement plus new pledge cannot back resulting negative VPI.
++        /// @notice Existing VPI backing is deficient, or the order's net rebate and new pledge cannot fund the increase.
+         VPI_REBATE_RESERVE_UNFUNDED,
+         /// @notice The open exceeds canonical position storage or representable accounting intermediates.
+         NUMERIC_DOMAIN_EXCEEDED
+diff --git a/packages/perps/src/CfdEngineSettlementSidecar.sol b/packages/perps/src/CfdEngineSettlementSidecar.sol
+index 64a4710d..503e5ff1 100644
+--- a/packages/perps/src/CfdEngineSettlementSidecar.sol
++++ b/packages/perps/src/CfdEngineSettlementSidecar.sol
+@@ -807,8 +807,9 @@ contract CfdEngineSettlementSidecar is ICfdEngineSettlementSidecar {
+         if (vpiReserveReleaseAssets > 0) {
+             clearinghouse.releaseVpiRebateReserve(delta.account, vpiReserveReleaseAssets);
+         }
++        // The unpaid remainder is waived without collecting committed margin from surviving opening orders.
+         uint256 genericActionChargeToCollectAssets =
+-            delta.actionChargeToCollectAssets - delta.vpiRebateReserveConsumedAssets;
++            delta.actionChargeCollectedAssets - delta.vpiRebateReserveConsumedAssets;
+         if (genericActionChargeToCollectAssets > 0) {
+             (uint256 collectedAssets, uint256 protocolCreditedAssets) = clearinghouse.consumeActionCharge(
+                 delta.account,
+diff --git a/packages/perps/src/CfdOrderPolicyEvaluator.sol b/packages/perps/src/CfdOrderPolicyEvaluator.sol
+index 1f664d5d..c83a6b2c 100644
+--- a/packages/perps/src/CfdOrderPolicyEvaluator.sol
++++ b/packages/perps/src/CfdOrderPolicyEvaluator.sol
+@@ -5,14 +5,24 @@ import {CfdEnginePlanTypes} from "@plether/perps/CfdEnginePlanTypes.sol";
+ import {CfdOrderPolicyEvaluatorBase, ICfdOrderPolicyEngineView} from "@plether/perps/CfdOrderPolicyEvaluatorBase.sol";
+ import {CfdTypes} from "@plether/perps/CfdTypes.sol";
+ import {OrderV3Types} from "@plether/perps/OrderV3Types.sol";
++import {ICfdEngineLens} from "@plether/perps/interfaces/ICfdEngineLens.sol";
+ import {ICfdEnginePlanner} from "@plether/perps/interfaces/ICfdEnginePlanner.sol";
++import {ICfdEngineTypes} from "@plether/perps/interfaces/ICfdEngineTypes.sol";
+ import {ICfdOrderPolicyEvaluator} from "@plether/perps/interfaces/ICfdOrderPolicyEvaluator.sol";
+ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {IOrderLifecycleBook} from "@plether/perps/interfaces/IOrderLifecycleBook.sol";
+ import {IOrderRouterAccounting} from "@plether/perps/interfaces/IOrderRouterAccounting.sol";
++import {IOrderRouterErrors} from "@plether/perps/interfaces/IOrderRouterErrors.sol";
++import {IPletherOracle} from "@plether/perps/interfaces/IPletherOracle.sol";
++import {OpenOrderFundingLib} from "@plether/perps/libraries/OpenOrderFundingLib.sol";
++import {OracleFreshnessPolicyLib} from "@plether/perps/libraries/OracleFreshnessPolicyLib.sol";
++import {OrderFailurePolicyLib} from "@plether/perps/libraries/OrderFailurePolicyLib.sol";
+ 
+ interface ICommittedPolicyRouter {
+ 
++    function engine() external view returns (ICfdOrderPolicyEngineView);
++    function engineLensForCommit() external view returns (ICfdEngineLens);
++    function pletherOracle() external view returns (IPletherOracle);
+     function lifecycleBook() external view returns (IOrderLifecycleBook);
+ 
+ }
+@@ -20,6 +30,52 @@ interface ICommittedPolicyRouter {
+ /// @notice Public policy evaluator; internal snapshot and assessment logic is shared with read-only lenses.
+ contract CfdOrderPolicyEvaluator is CfdOrderPolicyEvaluatorBase, ICfdOrderPolicyEvaluator {
+ 
++    /// @inheritdoc ICfdOrderPolicyEvaluator
++    function validateOpenCommit(
++        address account,
++        OrderV3Types.OrderRequest calldata request,
++        uint256 commitPrice
++    ) external view {
++        ICommittedPolicyRouter router = ICommittedPolicyRouter(msg.sender);
++        ICfdOrderPolicyEngineView engine = router.engine();
++        ICfdEngineTypes.OpenPreview memory preview = router.engineLensForCommit()
++            .previewOpen(account, request.side, request.sizeDelta, request.marginDelta, commitPrice);
++        CfdEnginePlanTypes.OpenRevertCode code = preview.invalidReason;
++        if (code == CfdEnginePlanTypes.OpenRevertCode.NUMERIC_DOMAIN_EXCEEDED) {
++            revert IOrderRouterErrors.OrderRouter__PredictableOpenInvalid(uint8(code));
++        }
++        // An earlier queued close may remove the opposing position before execution.
++        if (
++            code != CfdEnginePlanTypes.OpenRevertCode.MUST_CLOSE_OPPOSING
++                && OrderFailurePolicyLib.isPredictablyInvalidOpen(preview.failureCategory)
++        ) {
++            uint64 markTime = engine.lastMarkTime();
++            if (
++                markTime != 0
++                    && !OracleFreshnessPolicyLib.isStale(
++                        markTime, router.pletherOracle().getOrderExecutionPolicy(false).maxStaleness, block.timestamp
++                    )
++            ) {
++                revert IOrderRouterErrors.OrderRouter__PredictableOpenInvalid(uint8(code));
++            }
++        }
++
++        // VPI may be unquoted after an early planner failure. The explicit fee is known at the reference mark.
++        uint256 notionalAssets = request.sizeDelta / CfdTypes.SIZE_QUANTUM * commitPrice;
++        code = OpenOrderFundingLib.validate(
++            engine.riskParams(),
++            engine.isFadWindow(),
++            notionalAssets,
++            notionalAssets * engine.executionFeeBps() / 10_000,
++            preview.vpiAssets,
++            request.marginDelta,
++            request.bounds
++        );
++        if (code != CfdEnginePlanTypes.OpenRevertCode.OK) {
++            revert IOrderRouterErrors.OrderRouter__PredictableOpenInvalid(uint8(code));
++        }
++    }
++
+     function assessCommittedOrder(
+         address engineAddress,
+         uint64 orderId,
+@@ -53,15 +109,14 @@ contract CfdOrderPolicyEvaluator is CfdOrderPolicyEvaluatorBase, ICfdOrderPolicy
+         ICfdEnginePlanner planner = ICfdEnginePlanner(engine.planner());
+         CfdEnginePlanTypes.RawSnapshot memory snapshot =
+             _buildRawSnapshot(engine, planner, order.account, context.poolDepthAssets, context.poolDepthAssets);
+-        // Execution releases this order's classification before assessment. A public read projects the same
+-        // release; a call inside execution observes zero and does not release it twice.
++        // Execution assesses before releasing this order's reservation. Project that release for planner parity.
+         uint256 release = viewOrder.committedMarginAssets;
+         snapshot.lockedBuckets.committedOrderMarginAssets -= release;
+         snapshot.lockedBuckets.totalLockedMarginAssets -= release;
+         snapshot.accountBuckets.otherLockedMarginAssets -= release;
+         snapshot.accountBuckets.totalLockedMarginAssets -= release;
+         snapshot.accountBuckets.freeSettlementAssets += release;
+-        assessment = _assessSnapshot(context, order, pending.bounds, planner, snapshot);
++        assessment = _assessSnapshot(context, order, pending.bounds, planner, snapshot, viewOrder.committedMarginAssets);
+         if (order.isClose) {
+             _includeCommitment(assessment, pending.commitment, pending.bounds, pending.executionBountyAssets);
+         }
+@@ -114,7 +169,10 @@ contract CfdOrderPolicyEvaluator is CfdOrderPolicyEvaluatorBase, ICfdOrderPolicy
+         CfdEnginePlanTypes.RawSnapshot memory snapshotCopy = snapshot;
+         CfdEnginePlanTypes.OpenDelta memory deltaCopy = delta;
+         OrderV3Types.ExecutionBounds memory boundsCopy = bounds;
+-        return _evaluateOpen(snapshotCopy, deltaCopy, boundsCopy, executionBountyAssets, false);
++        return
++            _evaluateOpen(
++                snapshotCopy, deltaCopy, boundsCopy, executionBountyAssets, false, deltaCopy.marginDeltaAssets
++            );
+     }
+ 
+     /// @inheritdoc ICfdOrderPolicyEvaluator
+diff --git a/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol b/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
+index 0f24bc0c..bd3e6478 100644
+--- a/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
++++ b/packages/perps/src/CfdOrderPolicyEvaluatorBase.sol
+@@ -13,6 +13,7 @@ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
+ import {CfdEngineCollateralSnapshotLib} from "@plether/perps/libraries/CfdEngineCollateralSnapshotLib.sol";
+ import {CfdEnginePlanLib} from "@plether/perps/libraries/CfdEnginePlanLib.sol";
++import {OpenOrderFundingLib} from "@plether/perps/libraries/OpenOrderFundingLib.sol";
+ import {PositionRiskAccountingLib} from "@plether/perps/libraries/PositionRiskAccountingLib.sol";
+ 
+ /// @dev Permissionless Engine read surface used to build policy-evaluation snapshots.
+@@ -137,7 +138,7 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         ICfdEnginePlanner planner = ICfdEnginePlanner(engine.planner());
+         CfdEnginePlanTypes.RawSnapshot memory snapshot =
+             _buildRawSnapshot(engine, planner, order.account, context.poolDepthAssets);
+-        return _assessSnapshot(context, order, bounds, planner, snapshot);
++        return _assessSnapshot(context, order, bounds, planner, snapshot, order.marginDelta);
+     }
+ 
+     function _assessSnapshot(
+@@ -145,7 +146,8 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         CfdTypes.Order memory order,
+         OrderV3Types.ExecutionBounds memory bounds,
+         ICfdEnginePlanner planner,
+-        CfdEnginePlanTypes.RawSnapshot memory snapshot
++        CfdEnginePlanTypes.RawSnapshot memory snapshot,
++        uint256 availableOrderMarginAssets
+     ) internal view returns (OrderV3Types.ExecutionAssessment memory) {
+         bool bountyReturnsToAccount = context.executor == order.account;
+         OrderV3Types.ExecutionBounds memory boundsCopy = bounds;
+@@ -158,7 +160,14 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         }
+ 
+         CfdEnginePlanTypes.OpenDelta memory openDelta = planner.planOpen(snapshot, order, context.currentOraclePrice);
+-        return _evaluateOpen(snapshot, openDelta, boundsCopy, context.executionBountyAssets, bountyReturnsToAccount);
++        return _evaluateOpen(
++            snapshot,
++            openDelta,
++            boundsCopy,
++            context.executionBountyAssets,
++            bountyReturnsToAccount,
++            availableOrderMarginAssets
++        );
+     }
+ 
+     function _evaluateOpen(
+@@ -166,15 +175,49 @@ abstract contract CfdOrderPolicyEvaluatorBase {
+         CfdEnginePlanTypes.OpenDelta memory delta,
+         OrderV3Types.ExecutionBounds memory bounds,
+         uint256 executionBountyAssets,
+-        bool bountyReturnsToAccount
++        bool bountyReturnsToAccount,
++        uint256 availableOrderMarginAssets
+     ) internal pure returns (OrderV3Types.ExecutionAssessment memory assessment) {
+         _requireValidOpenDelta(delta);
+         assessment.mode = _requireAllowedMode(snapshot, bounds.allowedExecutionModes);
+         assessment =
+             _buildOpenAssessment(snapshot, delta, executionBountyAssets, bountyReturnsToAccount, assessment.mode);
++        _requireStandaloneOpenFunding(snapshot, delta, bounds, availableOrderMarginAssets);
+         _enforceBounds(assessment, bounds, executionBountyAssets, false);
+     }
+ 
++    /// @dev A queued increase must satisfy its own risk policy without an earlier position, claim, or free cash.
++    ///      Negative VPI is backed by its dedicated reserve, so it does not add to the new position's pledge.
++    function _requireStandaloneOpenFunding(
++        CfdEnginePlanTypes.RawSnapshot memory snapshot,
++        CfdEnginePlanTypes.OpenDelta memory delta,
++        OrderV3Types.ExecutionBounds memory bounds,
++        uint256 availableOrderMarginAssets
++    ) private pure {
++        if (availableOrderMarginAssets < delta.marginDeltaAssets) {
++            revert ICfdEngineTypes.CfdEngine__TypedOrderFailure(
++                CfdEnginePlanTypes.ExecutionFailurePolicyCategory.UserInvalid,
++                uint8(CfdEnginePlanTypes.OpenRevertCode.MARGIN_DRAINED_BY_FEES),
++                false
++            );
++        }
++
++        CfdEnginePlanTypes.OpenRevertCode fundingCode = OpenOrderFundingLib.validate(
++            snapshot.riskParams,
++            snapshot.isFadWindow,
++            delta.openState.notionalAssets,
++            delta.executionFeeAssets,
++            delta.posVpiAccruedDelta,
++            availableOrderMarginAssets,
++            bounds
++        );
++        if (fundingCode != CfdEnginePlanTypes.OpenRevertCode.OK) {
++            revert ICfdEngineTypes.CfdEngine__TypedOrderFailure(
++                CfdEnginePlanTypes.ExecutionFailurePolicyCategory.UserInvalid, uint8(fundingCode), false
++            );
++        }
++    }
++
+     function _evaluateClose(
+         CfdEnginePlanTypes.RawSnapshot memory snapshot,
+         CfdEnginePlanTypes.CloseDelta memory delta,
+diff --git a/packages/perps/src/OrderRouterExecutionSidecar.sol b/packages/perps/src/OrderRouterExecutionSidecar.sol
+index 9a2652ae..3ea76ef5 100644
+--- a/packages/perps/src/OrderRouterExecutionSidecar.sol
++++ b/packages/perps/src/OrderRouterExecutionSidecar.sol
+@@ -493,10 +493,6 @@ contract OrderRouterExecutionSidecar is IOrderRouterErrors {
+         ICfdEngineCore engine_ = ICfdEngineCore(context.host.engine());
+         AccountState memory preState = _accountState(engine_, context.order.account);
+ 
+-        // Classification-only release is inside this independently revertible item frame. Unknown failures below
+-        // therefore restore the reservation, while successful assessment sees the same free-settlement state as Engine.
+-        IMarginClearinghouse(engine_.clearinghouse()).releaseOrderReservationForTerminalCleanup(context.order.orderId);
+-
+         (address evaluator, bool assessed, bytes memory assessmentData) =
+             _callPolicyEvaluator(context, request, address(engine_));
+         if (!assessed) {
+@@ -504,6 +500,10 @@ contract OrderRouterExecutionSidecar is IOrderRouterErrors {
+         }
+         OrderV3Types.ExecutionAssessment memory assessment = _decodeAssessment(evaluator, assessmentData);
+ 
++        // The evaluator projects this release while the live reservation is still readable for its funding check.
++        // The actual release remains inside the rollback frame and precedes Engine apply.
++        IMarginClearinghouse(engine_.clearinghouse()).releaseOrderReservationForTerminalCleanup(context.order.orderId);
++
+         (bool engineSucceeded, bytes memory engineData) = _callEngine(context, request, address(engine_));
+         if (!engineSucceeded) {
+             return _settleEngineFailure(context, request, preState, address(engine_), engineData);
+diff --git a/packages/perps/src/interfaces/ICfdOrderPolicyEvaluator.sol b/packages/perps/src/interfaces/ICfdOrderPolicyEvaluator.sol
+index 780dd333..cc3cc179 100644
+--- a/packages/perps/src/interfaces/ICfdOrderPolicyEvaluator.sol
++++ b/packages/perps/src/interfaces/ICfdOrderPolicyEvaluator.sol
+@@ -13,6 +13,14 @@ import {OrderV3Types} from "@plether/perps/OrderV3Types.sol";
+ ///      position sizes use 18 decimals.
+ interface ICfdOrderPolicyEvaluator {
+ 
++    /// @notice Checks the live planner result and the opening order's own funding at the Router's reference mark.
++    /// @dev Called by the Router, which supplies its configured engine, lens and oracle through its getters.
++    function validateOpenCommit(
++        address account,
++        OrderV3Types.OrderRequest calldata request,
++        uint256 commitPrice
++    ) external view;
++
+     error CfdOrderPolicyEvaluator__CommittedPolicyChanged(uint64 orderId);
+ 
+     error CfdOrderPolicyEvaluator__ReservationMismatch(uint64 orderId);
+diff --git a/packages/perps/src/libraries/CfdEnginePlanLib.sol b/packages/perps/src/libraries/CfdEnginePlanLib.sol
+index b576415e..1ebee7fd 100644
+--- a/packages/perps/src/libraries/CfdEnginePlanLib.sol
++++ b/packages/perps/src/libraries/CfdEnginePlanLib.sol
+@@ -542,7 +542,16 @@ library CfdEnginePlanLib {
+             && (change >= 0 || previous > type(int256).min - change);
+     }
+ 
+-    /// @notice Allocates newly required VPI and liquidation reserves from free cash and new position pledge.
++    /// @notice Returns the reserve increase left for new pledge after using this order's available net rebate.
++    function vpiReserveFromNewPledge(
++        MarginClearinghouseAccountingLib.OpenCostPlan memory cost,
++        uint256 vpiReserveIncreaseAssets
++    ) internal pure returns (uint256) {
++        uint256 availableRebateAssets = Math.min(cost.settlementCreditAssets, cost.resultingFreeSettlementAssets);
++        return vpiReserveIncreaseAssets - Math.min(vpiReserveIncreaseAssets, availableRebateAssets);
++    }
++
++    /// @notice Allocates newly required VPI and liquidation reserves from the order's net rebate and new pledge.
+     function _planOpenReserveFunding(
+         CfdEnginePlanTypes.RawSnapshot memory snap,
+         MarginClearinghouseAccountingLib.OpenCostPlan memory openCostPlan,
+@@ -561,10 +570,7 @@ library CfdEnginePlanLib {
+         uint256 vpiReserveIncreaseAssets = delta.vpiRebateReserveAfterAssets > delta.vpiRebateReserveBeforeAssets
+             ? delta.vpiRebateReserveAfterAssets - delta.vpiRebateReserveBeforeAssets
+             : 0;
+-        uint256 vpiReserveFromFreeAssets = vpiReserveIncreaseAssets < openCostPlan.resultingFreeSettlementAssets
+-            ? vpiReserveIncreaseAssets
+-            : openCostPlan.resultingFreeSettlementAssets;
+-        delta.vpiRebateReserveFromPledgeAssets = vpiReserveIncreaseAssets - vpiReserveFromFreeAssets;
++        delta.vpiRebateReserveFromPledgeAssets = vpiReserveFromNewPledge(openCostPlan, vpiReserveIncreaseAssets);
+         if (delta.vpiRebateReserveFromPledgeAssets > newPledgeAvailableAssets) {
+             delta.revertCode = CfdEnginePlanTypes.OpenRevertCode.VPI_REBATE_RESERVE_UNFUNDED;
+             return;
+@@ -1476,9 +1482,10 @@ library CfdEnginePlanLib {
+     /// @dev Price loss consumes only the same-account claim and PnL pledge; excess is a diagnostic write-off. The
+     ///      keeper/protocol/LP charge is capped by `liquidationReserveAssets`. Still-unpaid carry and negative lifetime VPI
+     ///      are action charges recovered from new price gain first, dedicated VPI backing for its clawback, spendable
+-    ///      action reserve, pre-existing free settlement (including released VPI backing), then committed order margin.
+-    ///      Any remainder is waived. These action charges cannot consume PnL pledge, liquidation reserve, or protected
+-    ///      execution-bounty reserves, and no shortfall becomes protocol debt.
++    ///      action reserve, then pre-existing free settlement (including released VPI backing). Committed opening-order
++    ///      margin stays reserved for the surviving orders; any remaining action charge is waived. These charges cannot
++    ///      consume PnL pledge, liquidation reserve, or protected execution-bounty reserves, and no shortfall becomes
++    ///      protocol debt.
+     /// @param snap Account, pool cash, claims, risk parameters, and aggregate side snapshot.
+     /// @param delta Liquidatable delta containing precomputed risk state.
+     /// @param pos Entire position being liquidated.
+@@ -1599,13 +1606,8 @@ library CfdEnginePlanLib {
+                 freeConsumedAssets = collectibleFreeSettlementAssets;
+             }
+         }
+-        uint256 actionChargeAfterFreeAssets = actionChargeAfterReserveAssets - freeConsumedAssets;
+-        delta.actionCommittedMarginConsumedAssets = actionChargeAfterFreeAssets
+-            < snap.lockedBuckets.committedOrderMarginAssets
+-            ? actionChargeAfterFreeAssets
+-            : snap.lockedBuckets.committedOrderMarginAssets;
+-        delta.actionChargeCollectedAssets = delta.vpiRebateReserveConsumedAssets + delta.actionReserveConsumedAssets
+-            + freeConsumedAssets + delta.actionCommittedMarginConsumedAssets;
++        delta.actionChargeCollectedAssets =
++            delta.vpiRebateReserveConsumedAssets + delta.actionReserveConsumedAssets + freeConsumedAssets;
+         delta.actionChargeWaivedAssets = delta.actionChargeToCollectAssets - delta.actionChargeCollectedAssets;
+     }
+ 
+diff --git a/packages/perps/src/libraries/OpenOrderFundingLib.sol b/packages/perps/src/libraries/OpenOrderFundingLib.sol
+new file mode 100644
+index 00000000..e93c7d16
+--- /dev/null
++++ b/packages/perps/src/libraries/OpenOrderFundingLib.sol
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: AGPL-3.0
++pragma solidity 0.8.35;
++
++import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
++import {CfdEnginePlanTypes} from "@plether/perps/CfdEnginePlanTypes.sol";
++import {CfdTypes} from "@plether/perps/CfdTypes.sol";
++import {OrderV3Types} from "@plether/perps/OrderV3Types.sol";
++import {ICfdOrderPolicyEvaluator} from "@plether/perps/interfaces/ICfdOrderPolicyEvaluator.sol";
++
++/// @notice Shared own-funds check for opening-order admission and execution.
++library OpenOrderFundingLib {
++
++    /// @dev Existing pledge, claims, free cash, and negative VPI cannot fund this order's own risk.
++    ///      Admission supplies quoted VPI when available; execution always supplies the live planned VPI.
++    function validate(
++        CfdTypes.RiskParams memory risk,
++        bool isFadWindow,
++        uint256 notionalAssets,
++        uint256 executionFeeAssets,
++        int256 vpiAssets,
++        uint256 marginAssets,
++        OrderV3Types.ExecutionBounds memory bounds
++    ) internal pure returns (CfdEnginePlanTypes.OpenRevertCode) {
++        uint256 costAssets = executionFeeAssets + (vpiAssets > 0 ? uint256(vpiAssets) : 0);
++        uint256 reserveAssets = Math.max((notionalAssets * risk.bountyBps) / 10_000, risk.minBountyAssets);
++        if (costAssets > marginAssets || reserveAssets > marginAssets - costAssets) {
++            return CfdEnginePlanTypes.OpenRevertCode.INSUFFICIENT_INITIAL_MARGIN;
++        }
++        uint256 equityAssets = marginAssets - costAssets - reserveAssets;
++        uint256 initialRequirementAssets =
++            Math.max((notionalAssets * risk.initMarginBps) / 10_000, risk.minBountyAssets);
++        uint256 activeRequirementAssets =
++            (notionalAssets * (isFadWindow ? risk.fadMarginBps : risk.maintMarginBps)) / 10_000;
++        if (equityAssets <= initialRequirementAssets || equityAssets <= activeRequirementAssets) {
++            return CfdEnginePlanTypes.OpenRevertCode.INSUFFICIENT_INITIAL_MARGIN;
++        }
++        if (equityAssets < bounds.minPostPositionEquityAssets) {
++            revert ICfdOrderPolicyEvaluator.CfdOrderPolicyEvaluator__ConstraintViolation(
++                OrderV3Types.ConstraintKind.PostPositionEquity, equityAssets, bounds.minPostPositionEquityAssets
++            );
++        }
++        uint256 leverageBps = Math.mulDiv(notionalAssets, 10_000, equityAssets, Math.Rounding.Ceil);
++        if (leverageBps > bounds.maxPostLeverageBps) {
++            revert ICfdOrderPolicyEvaluator.CfdOrderPolicyEvaluator__ConstraintViolation(
++                OrderV3Types.ConstraintKind.PostLeverage, leverageBps, bounds.maxPostLeverageBps
++            );
++        }
++        return CfdEnginePlanTypes.OpenRevertCode.OK;
++    }
++
++}
+diff --git a/packages/perps/src/router/OrderBountyAccounting.sol b/packages/perps/src/router/OrderBountyAccounting.sol
+index 2160f627..9e8fd424 100644
+--- a/packages/perps/src/router/OrderBountyAccounting.sol
++++ b/packages/perps/src/router/OrderBountyAccounting.sol
+@@ -5,11 +5,12 @@ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghou
+ import {OrderRouterBase} from "@plether/perps/router/OrderRouterBase.sol";
+ 
+ /// @title OrderBountyAccounting
+-/// @notice Transfers queued bounty reservations during account liquidation.
++/// @notice Transfers close-order and protection bounty reservations during account liquidation.
+ abstract contract OrderBountyAccounting is OrderRouterBase {
+ 
+-    /// @notice Forfeits live order and unpaid protection-trigger bounty reservations before liquidation.
+-    /// @dev Does not release margin or unlink orders; post-liquidation queue cleanup performs those steps.
++    /// @notice Forfeits close-order and unpaid protection-trigger bounty reservations before liquidation.
++    /// @dev Opening orders keep their bounty funding and queue records for execution after liquidation.
++    ///      Does not release margin or unlink orders; post-liquidation close cleanup performs those steps.
+     ///      A downstream engine revert rolls back every cleared record.
+     /// @param account Liquidated account whose bounties are forfeited.
+     function _forfeitReservedOrderBountiesOnLiquidation(
+@@ -19,7 +20,9 @@ abstract contract OrderBountyAccounting is OrderRouterBase {
+         for (
+             uint64 cursor = accountHeadOrderId[account]; cursor != 0; cursor = orderRecords[cursor].nextAccountOrderId) {
+             lifecycleBook.validateBountyFunding(cursor);
+-            ++orderCount;
++            if (orderRecords[cursor].core.isClose) {
++                ++orderCount;
++            }
+         }
+         orderIds = new uint64[](orderCount);
+         orderBountiesAssets = new uint256[](orderCount);
+@@ -31,6 +34,9 @@ abstract contract OrderBountyAccounting is OrderRouterBase {
+             orderId != 0;
+             orderId = orderRecords[orderId].nextAccountOrderId
+         ) {
++            if (!orderRecords[orderId].core.isClose) {
++                continue;
++            }
+             uint256 executionBountyAssets =
+                 clearinghouse.takeBountyReservation(account, IMarginClearinghouse.BountyKind.Order, orderId);
+             orderIds[index] = orderId;
+diff --git a/packages/perps/src/router/OrderLiquidationBatchLogic.sol b/packages/perps/src/router/OrderLiquidationBatchLogic.sol
+index 3237d413..49e70dea 100644
+--- a/packages/perps/src/router/OrderLiquidationBatchLogic.sol
++++ b/packages/perps/src/router/OrderLiquidationBatchLogic.sol
+@@ -6,8 +6,8 @@ import {CfdEnginePlanTypes} from "@plether/perps/CfdEnginePlanTypes.sol";
+ import {CfdTypes} from "@plether/perps/CfdTypes.sol";
+ import {OrderV3Types} from "@plether/perps/OrderV3Types.sol";
+ import {ICfdEngineCore} from "@plether/perps/interfaces/ICfdEngineCore.sol";
+-import {ICfdEngineLens} from "@plether/perps/interfaces/ICfdEngineLens.sol";
+ import {ICfdEngineTypes} from "@plether/perps/interfaces/ICfdEngineTypes.sol";
++import {ICfdOrderPolicyEvaluator} from "@plether/perps/interfaces/ICfdOrderPolicyEvaluator.sol";
+ import {IHousePool} from "@plether/perps/interfaces/IHousePool.sol";
+ import {IMarginClearinghouse} from "@plether/perps/interfaces/IMarginClearinghouse.sol";
+ import {IOrderLifecycleBook} from "@plether/perps/interfaces/IOrderLifecycleBook.sol";
+@@ -18,9 +18,6 @@ import {IOrderRouterErrors} from "@plether/perps/interfaces/IOrderRouterErrors.s
+ import {IPletherOracle} from "@plether/perps/interfaces/IPletherOracle.sol";
+ import {IPositionProtectionBook} from "@plether/perps/interfaces/IPositionProtectionBook.sol";
+ import {PositionProtectionTypes} from "@plether/perps/interfaces/PositionProtectionTypes.sol";
+-import {CfdEnginePlanLib} from "@plether/perps/libraries/CfdEnginePlanLib.sol";
+-import {OracleFreshnessPolicyLib} from "@plether/perps/libraries/OracleFreshnessPolicyLib.sol";
+-import {OrderFailurePolicyLib} from "@plether/perps/libraries/OrderFailurePolicyLib.sol";
+ import {OrderValidationLib} from "@plether/perps/libraries/OrderValidationLib.sol";
+ 
+ /// @notice Router getters and isolated item entrypoints used by delegated keeper logic.
+@@ -34,7 +31,7 @@ interface IOrderLiquidationBatchHost {
+ 
+     function lifecycleBook() external view returns (IOrderLifecycleBook);
+ 
+-    function engineLensForCommit() external view returns (ICfdEngineLens);
++    function policyEvaluator() external view returns (ICfdOrderPolicyEvaluator);
+ 
+     function nextCommitId() external view returns (uint64);
+ 
+@@ -235,8 +232,7 @@ abstract contract OrderLiquidationBatchLogic is IOrderRouterErrors {
+         if (request.isClose) {
+             _validateCloseAdmission(host, account, request.side, request.sizeDelta);
+         } else {
+-            executionBountyAssets =
+-                _validatedOpenBounty(host, account, request.side, request.sizeDelta, request.marginDelta);
++            executionBountyAssets = _validatedOpenBounty(host, account, request);
+         }
+         if (executionBountyAssets > request.bounds.maxExecutionBountyAssets) {
+             revert IOrderLifecycleBook.OrderLifecycleBook__ExecutionBountyAboveBound(
+@@ -404,14 +400,12 @@ abstract contract OrderLiquidationBatchLogic is IOrderRouterErrors {
+     function _validatedOpenBounty(
+         IOrderLiquidationBatchHost host,
+         address account,
+-        CfdTypes.Side side,
+-        uint256 sizeDelta,
+-        uint256 marginDelta
++        OrderV3Types.OrderRequest calldata request
+     ) private view returns (uint256 executionBountyAssets) {
+         ICfdEngineCore engine = host.engine();
+         uint256 commitPrice = _commitReferencePrice(engine);
+-        uint256 lots = sizeDelta / CfdTypes.SIZE_QUANTUM;
+-        if (lots > type(uint112).max || marginDelta > uint256(type(int256).max)) {
++        uint256 lots = request.sizeDelta / CfdTypes.SIZE_QUANTUM;
++        if (lots > type(uint112).max || request.marginDelta > uint256(type(int256).max)) {
+             revert OrderRouter__PredictableOpenInvalid(uint8(CfdEnginePlanTypes.OpenRevertCode.NUMERIC_DOMAIN_EXCEEDED));
+         }
+         // Quantum was checked at admission. uint112 lots times the uint32-capped mark fits uint144 exactly.
+@@ -423,27 +417,11 @@ abstract contract OrderLiquidationBatchLogic is IOrderRouterErrors {
+         // Project the live position through earlier account orders before checking the requested side.
+         QueuedPositionView memory queuedPosition = _queuedPosition(host, engine, account);
+         uint8 opposingCode = uint8(CfdEnginePlanTypes.OpenRevertCode.MUST_CLOSE_OPPOSING);
+-        if (queuedPosition.exists && queuedPosition.side != side) {
++        if (queuedPosition.exists && queuedPosition.side != request.side) {
+             revert OrderRouter__PredictableOpenInvalid(opposingCode);
+         }
+ 
+-        uint64 commitMarkTime = engine.lastMarkTime();
+-        uint8 revertCode =
+-            host.engineLensForCommit().previewOpenRevertCode(account, side, sizeDelta, marginDelta, commitPrice);
+-        if (revertCode == uint8(CfdEnginePlanTypes.OpenRevertCode.NUMERIC_DOMAIN_EXCEEDED)) {
+-            revert OrderRouter__PredictableOpenInvalid(revertCode);
+-        }
+-        // A queued close can remove an opposing live position before this open reaches the FIFO head.
+-        if (commitMarkTime != 0 && revertCode != opposingCode) {
+-            IPletherOracle.PolicySnapshot memory policy = host.pletherOracle().getOrderExecutionPolicy(false);
+-            if (!OracleFreshnessPolicyLib.isStale(commitMarkTime, policy.maxStaleness, block.timestamp)) {
+-                CfdEnginePlanTypes.OpenFailurePolicyCategory failureCategory =
+-                    CfdEnginePlanLib.getOpenFailurePolicyCategory(CfdEnginePlanTypes.OpenRevertCode(revertCode));
+-                if (OrderFailurePolicyLib.isPredictablyInvalidOpen(failureCategory)) {
+-                    revert OrderRouter__PredictableOpenInvalid(revertCode);
+-                }
+-            }
+-        }
++        host.policyEvaluator().validateOpenCommit(account, request, commitPrice);
+ 
+         executionBountyAssets = (notionalAssets * host.openOrderExecutionBountyBps()) / 10_000;
+         uint256 minimumBountyAssets = host.minOpenOrderExecutionBountyAssets();
+diff --git a/packages/perps/src/router/OrderLiquidationHandler.sol b/packages/perps/src/router/OrderLiquidationHandler.sol
+index c73f770f..35e50072 100644
+--- a/packages/perps/src/router/OrderLiquidationHandler.sol
++++ b/packages/perps/src/router/OrderLiquidationHandler.sol
+@@ -9,7 +9,7 @@ import {IOrderRouterExecutionHost} from "@plether/perps/interfaces/IOrderRouterE
+ import {OrderValidation} from "@plether/perps/router/OrderValidation.sol";
+ 
+ /// @title OrderLiquidationHandler
+-/// @notice Executes priced account liquidations, forfeits order/protection bounties, and clears live orders.
++/// @notice Executes priced account liquidations, preserving opens and clearing stale closes.
+ abstract contract OrderLiquidationHandler is OrderValidation {
+ 
+     /// @notice Processes one single-call or batch liquidation account inside its own rollback frame.
+@@ -93,10 +93,10 @@ abstract contract OrderLiquidationHandler is OrderValidation {
+         }
+     }
+ 
+-    /// @notice Releases margin and terminally fails every live order belonging to a liquidated account.
+-    /// @dev Uses the order ids and bounty amounts snapshotted during forfeiture, emits
++    /// @notice Terminally fails closes tied to the liquidated position while leaving opens queued.
++    /// @dev Uses the close ids and bounty amounts snapshotted during forfeiture, emits
+     ///      `OrderFailed(AccountLiquidated)`, and finalizes a canonical receipt for each order.
+-    /// @param account Liquidated account whose live queue is cleared.
++    /// @param account Liquidated account whose stale closes are cleared.
+     function _clearLiquidatedAccountOrders(
+         address account,
+         uint64[] memory orderIds,

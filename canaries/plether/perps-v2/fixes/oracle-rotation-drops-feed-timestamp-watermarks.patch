@@ -1,0 +1,45 @@
+diff --git a/packages/perps/src/PletherOracle.sol b/packages/perps/src/PletherOracle.sol
+index 6dc346ce..460dafcb 100644
+--- a/packages/perps/src/PletherOracle.sol
++++ b/packages/perps/src/PletherOracle.sol
+@@ -742,8 +742,8 @@ contract PletherOracle is IPletherOracle, ReentrancyGuardTransient {
+         basket.confidence = basket.price * basketMaxConfidenceRatioBps / 10_000;
+     }
+ 
+-    /// @dev Every state-changing caller is nonReentrant. During the Pyth call, views can only see the previous
+-    ///      complete accepted basket; after the call, all accepted-basket writes occur without another external call.
++    /// @dev Every state-changing caller is nonReentrant. External calls during validation can only see the previous
++    ///      complete accepted basket. All accepted-basket writes occur together after validation.
+     // slither-disable-start reentrancy-eth
+     // slither-disable-start cyclomatic-complexity
+     function _resolveCurrentBasket(
+@@ -773,10 +773,14 @@ contract PletherOracle is IPletherOracle, ReentrancyGuardTransient {
+             revert PletherOracle__ArrayLengthMismatch(feeds.length, len, len, len);
+         }
+ 
++        // A fresh oracle uses the Engine mark as the floor until it has accepted per-feed timestamps.
++        bool hasPreviousBasket = hasAcceptedBasket;
++        uint256 bootstrapMarkTime = hasPreviousBasket ? 0 : engine.lastMarkTime();
+         for (uint256 i; i < len; ++i) {
+             uint256 feedTime = feeds[i].price.publishTime;
+-            if (hasAcceptedBasket && feedTime < _acceptedPrices[i].publishTime) {
+-                revert PletherOracle__FeedTimeOutOfOrder(pythFeedIds[i], feedTime, _acceptedPrices[i].publishTime);
++            uint256 minFeedTime = hasPreviousBasket ? _acceptedPrices[i].publishTime : bootstrapMarkTime;
++            if (feedTime < minFeedTime) {
++                revert PletherOracle__FeedTimeOutOfOrder(pythFeedIds[i], feedTime, minFeedTime);
+             }
+             if (OracleFreshnessPolicyLib.isStale(feedTime, policy.maxStaleness, block.timestamp)) {
+                 revert PletherOracle__StalePrice(mode, pythFeedIds[i], feedTime, policy.maxStaleness, block.timestamp);
+diff --git a/packages/perps/src/interfaces/IPletherOracle.sol b/packages/perps/src/interfaces/IPletherOracle.sol
+index 9b5ed892..f4c46bd2 100644
+--- a/packages/perps/src/interfaces/IPletherOracle.sol
++++ b/packages/perps/src/interfaces/IPletherOracle.sol
+@@ -169,7 +169,7 @@ interface IPletherOracle {
+     /// @param publishTime Basket publish time.
+     /// @param lastMarkTime Engine cached-mark publish time.
+     error PletherOracle__PriceOutOfOrder(uint64 publishTime, uint64 lastMarkTime);
+-    /// @notice A signed live component predates the previously accepted price for that feed.
++    /// @notice A signed live component predates the feed's accepted timestamp or the initial Engine mark floor.
+     error PletherOracle__FeedTimeOutOfOrder(bytes32 feedId, uint256 publishTime, uint256 acceptedPublishTime);
+     /// @notice A replay disagrees with the Engine mark at the same oracle timestamp.
+     error PletherOracle__EqualTimeMarkMismatch(uint64 publishTime, uint256 basketPrice, uint256 enginePrice);
