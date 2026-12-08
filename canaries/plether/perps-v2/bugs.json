@@ -893,14 +893,21 @@
   },
   {
     "id": "post-recapitalization-settlement-strands-recapitalization",
-    "files": ["HousePool.sol", "libraries/HousePoolPendingPreviewLib.sol"],
+    "files": ["HousePool.sol", "libraries/HousePoolReconcilePlanLib.sol"],
     "severity": "medium",
     "win": "griefing",
     "source": "Immunefi Audit Comp | Plether (2026-11) — IMM-SC-MED-99501, primary report #99501 (@Cryptor) — https://reports.immunefi.com/plether/99501-sc-medium-a-temporary-favorable-mark-at-the-first-lp-settlement-after-a-recapitalization-strands-the-recapitalization-as-ownerless-value-and-leaves-senior-impaired",
-    "notes": "Favorable mark at the first post-recapitalization LP settlement strands the recapitalization in unassignedAssets and leaves Senior impaired.",
+    "notes": "Favorable mark at the first post-recapitalization LP settlement strands the recapitalization in unassignedAssets and leaves Senior impaired. Fix: snapshot-native port of PR #180 (exclude favorable unrealized marks from pre-recap loss recognition, merged 2026-12-07): the PR extends a pending-preview sidecar surface absent at the snapshot, so the invariant is reimplemented in planReconcile (realized loss basis = raw distributable minus positive terminal delta and capped unassigned) with the mark-inclusive surplus routed post-recap; no freshly-queued inflow tracking exists at the snapshot. Certified 2026-12-08.",
+    "fix": "fixes/post-recapitalization-settlement-strands-recapitalization.patch",
+    "reference_poc": "reference/post-recapitalization-settlement-strands-recapitalization",
     "sites": [
-      {"file": "HousePool.sol", "lines": [[1584, 1598]], "kind": "report-cited", "function": ""},
-      {"file": "libraries/HousePoolPendingPreviewLib.sol", "lines": [[124, 136]], "kind": "report-cited", "function": ""}
+      {"file": "HousePool.sol", "lines": [[1568, 1576]], "kind": "modified", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1598, 1599]], "kind": "modified", "function": "_reconcile"},
+      {"file": "HousePool.sol", "lines": [[1651, 1659]], "kind": "modified", "function": "_previewPendingAccountingState"},
+      {"file": "HousePool.sol", "lines": [[1672, 1673]], "kind": "modified", "function": "_previewPendingAccountingState"},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[22, 30]], "kind": "modified", "function": ""},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[47, 54]], "kind": "modified", "function": "planReconcile"},
+      {"file": "libraries/HousePoolReconcilePlanLib.sol", "lines": [[84, 105]], "kind": "modified", "function": "planReconcile"}
     ]
   },
   {

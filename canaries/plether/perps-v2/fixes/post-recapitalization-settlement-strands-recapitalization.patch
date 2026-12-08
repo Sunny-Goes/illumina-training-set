@@ -1,0 +1,146 @@
+diff --git a/packages/perps/src/HousePool.sol b/packages/perps/src/HousePool.sol
+index fceb093..8d11c70 100644
+--- a/packages/perps/src/HousePool.sol
++++ b/packages/perps/src/HousePool.sol
+@@ -1569,6 +1569,8 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+             _currentPendingAccountingState(),
+             reconcileSnapshot,
+             _pendingClaimantBucketAssets(settleableClaimantBuckets),
++            settleableClaimantBuckets.recapitalizationAssets,
++            accountingSnapshot.terminalLpPriceDeltaAssets,
+             poolConfig.seniorRateBps,
+             couponElapsed,
+             markFresh
+@@ -1596,6 +1598,17 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         }
+ 
+         _applyPendingClaimantBucketsLive(settleableClaimantBuckets, claimantBuckets, allowRevenueContinuation);
++
++        // Mark-inclusive surplus held back pre-recap is routed as revenue only once the recapitalization has been
++        // applied, so it restores Senior's remaining gap before accruing to Junior or unassigned assets.
++        if (plan.markedSurplusAssets > 0) {
++            HousePoolPendingPreviewLib.PendingAccountingState memory state = _currentPendingAccountingState();
++            bool allowClaimedEquity = allowRevenueContinuation
++                || state.waterfall.seniorPrincipal + state.waterfall.juniorPrincipal != 0;
++            HousePoolPendingPreviewLib.applyRevenueIntent(state, plan.markedSurplusAssets, allowClaimedEquity);
++            _setWaterfallState(state.waterfall);
++            unassignedAssets = state.unassignedAssets;
++        }
+     }
+ 
+     function _getWithdrawalSnapshot()
+@@ -1652,6 +1665,8 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+             pendingState,
+             reconcileSnapshot,
+             _pendingClaimantBucketAssets(settleableClaimantBuckets),
++            settleableClaimantBuckets.recapitalizationAssets,
++            accountingSnapshot.terminalLpPriceDeltaAssets,
+             poolConfig.seniorRateBps,
+             couponElapsed,
+             markFresh
+@@ -1672,6 +1687,15 @@ contract HousePool is IHousePool, IPerpsLPActions, Ownable2Step, Pausable, Reent
+         HousePoolPendingPreviewLib.applyPendingClaimantBucketsPreview(
+             pendingState, settleableClaimantBuckets, claimantBuckets, allowRevenueContinuation
+         );
++
++        // Mirror of `_reconcile`: mark-inclusive surplus held back pre-recap routes as revenue after recapitalization.
++        if (plan.markedSurplusAssets > 0) {
++            bool allowClaimedEquity = allowRevenueContinuation
++                || pendingState.waterfall.seniorPrincipal + pendingState.waterfall.juniorPrincipal != 0;
++            HousePoolPendingPreviewLib.applyRevenueIntent(
++                pendingState, plan.markedSurplusAssets, allowClaimedEquity
++            );
++        }
+     }
+ 
+     function _markIsFreshForReconcile(
+diff --git a/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol b/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol
+index 5b21c6f..072609b 100644
+--- a/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol
++++ b/packages/perps/src/libraries/HousePoolReconcilePlanLib.sol
+@@ -19,6 +19,8 @@ library HousePoolReconcilePlanLib {
+     /// @param revenue Whether reconciliation found distributable value above claimed principal.
+     /// @param deltaAssets Magnitude of revenue or loss; zero for equality, stale-mark early return, or seeded bootstrap.
+     /// @param juniorPrincipalBeforeRevenue Junior principal immediately before a revenue delta was distributed.
++    /// @param markedSurplusAssets Value above the realized loss basis that stays unbooked until pending
++    ///        recapitalization is applied; nonzero only when a favorable mark was excluded pre-recap.
+     struct ReconcilePlan {
+         HousePoolPendingPreviewLib.PendingAccountingState state;
+         bool markFresh;
+@@ -27,6 +29,7 @@ library HousePoolReconcilePlanLib {
+         bool revenue;
+         uint256 deltaAssets;
+         uint256 juniorPrincipalBeforeRevenue;
++        uint256 markedSurplusAssets;
+     }
+ 
+     /// @notice Plans coupon transfer, reservation-aware distributable value, and waterfall revenue or loss.
+@@ -40,6 +43,11 @@ library HousePoolReconcilePlanLib {
+     /// @param snapshot Terminal distributable assets and deficit derived from physical assets, claims, and price PnL.
+     /// @param pendingBucketAssets Settleable pending claimant assets already represented in `snapshot.distributable` and
+     ///        therefore reserved from ordinary waterfall reconciliation.
++    /// @param settleableRecapitalizationAssets Settleable pending recapitalization intent; when nonzero, a favorable
++    ///        unrealized mark is excluded from pre-recap loss recognition so it cannot mask realized Senior impairment
++    ///        and strand the recapitalization in unassigned assets.
++    /// @param terminalLpPriceDeltaAssets Signed terminal price delta of open positions included in
++    ///        `snapshot.distributable`; a positive value is the favorable unrealized mark.
+     /// @param seniorRateBps Annualized senior coupon rate in basis points.
+     /// @param couponElapsed Seconds since the senior coupon checkpoint.
+     /// @param markFresh Whether mark-dependent principal reconciliation may proceed.
+@@ -48,6 +56,8 @@ library HousePoolReconcilePlanLib {
+         HousePoolPendingPreviewLib.PendingAccountingState memory state,
+         HousePoolAccountingLib.ReconcileSnapshot memory snapshot,
+         uint256 pendingBucketAssets,
++        uint256 settleableRecapitalizationAssets,
++        int256 terminalLpPriceDeltaAssets,
+         uint256 seniorRateBps,
+         uint256 couponElapsed,
+         bool markFresh
+@@ -65,6 +75,7 @@ library HousePoolReconcilePlanLib {
+             return plan;
+         }
+ 
++        uint256 rawDistributable = snapshot.distributable;
+         if (pendingBucketAssets > 0) {
+             snapshot.distributable =
+                 snapshot.distributable > pendingBucketAssets ? snapshot.distributable - pendingBucketAssets : 0;
+@@ -84,9 +95,38 @@ library HousePoolReconcilePlanLib {
+         uint256 distributableToClaims = snapshot.distributable > plan.state.unassignedAssets
+             ? snapshot.distributable - plan.state.unassignedAssets
+             : 0;
++        // When settling pending recapitalization, exclude unrealized favorable price marks from pre-recap loss
++        // recognition so a temporary mark gain cannot mask realized Senior impairment and strand owner
++        // recapitalization in `unassignedAssets`. There is no freshly-queued inflow tracking at this revision, so
++        // the realized basis strips only the favorable mark and capped unassigned assets from raw distributable value.
++        uint256 lossBasis = distributableToClaims;
++        if (settleableRecapitalizationAssets > 0 && terminalLpPriceDeltaAssets > 0) {
++            uint256 positiveMarkAssets = uint256(terminalLpPriceDeltaAssets);
++            uint256 realized = rawDistributable > positiveMarkAssets ? rawDistributable - positiveMarkAssets : 0;
++            realized = realized > plan.state.unassignedAssets ? realized - plan.state.unassignedAssets : 0;
++            if (realized < lossBasis) {
++                lossBasis = realized;
++            }
++        }
++        uint256 claimedBeforeRecap = plan.state.waterfall.seniorPrincipal + plan.state.waterfall.juniorPrincipal;
++        if (lossBasis < distributableToClaims) {
++            if (lossBasis < claimedBeforeRecap) {
++                plan.deltaAssets = claimedBeforeRecap - lossBasis;
++                plan.state.waterfall =
++                    HousePoolWaterfallAccountingLib.absorbLoss(plan.state.waterfall, plan.deltaAssets);
++            }
++            // The mark-inclusive surplus above the post-loss principal is booked as revenue only after the caller
++            // applies the recapitalization, so the recap fills the Senior gap before marked gains are routed.
++            uint256 principalAfterLoss =
++                plan.state.waterfall.seniorPrincipal + plan.state.waterfall.juniorPrincipal;
++            plan.markedSurplusAssets =
++                distributableToClaims > principalAfterLoss ? distributableToClaims - principalAfterLoss : 0;
++            return plan;
++        }
++
+         HousePoolWaterfallAccountingLib.ReconcilePlan memory waterfallPlan =
+             HousePoolWaterfallAccountingLib.planReconcile(
+-                plan.state.waterfall.seniorPrincipal, plan.state.waterfall.juniorPrincipal, distributableToClaims
++                plan.state.waterfall.seniorPrincipal, plan.state.waterfall.juniorPrincipal, lossBasis
+             );
+ 
+         plan.revenue = waterfallPlan.isRevenue;
