@@ -145,5 +145,5 @@ Specificity matrix (from the spike): each patch kills exactly its own PoC; cross
 ## Status
 
 Canary data complete: `canary.json`, `bugs.json` (2 bugs), `fixes/`, `reference/`, certification
-green. **Not runnable yet**: the azimo pack/target (`vechain-stargate`/`hayabusa`) is v1 lab-side
+green. **Not runnable yet**: the illumina pack/target (`vechain-stargate`/`hayabusa`) is v1 lab-side
 work (the forge/ component); the lab's crosscheck validates this entry once the pack exists.

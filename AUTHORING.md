@@ -175,7 +175,7 @@ The lab validates both files with `extra="forbid"` — an unknown field fails lo
 | field | required | semantics |
 |---|---|---|
 | `id` | yes | `<codebase>-<snapshot>`, kebab-case; must equal the directory path |
-| `pack` | yes | the azimo pack this canary binds to (kebab) |
+| `pack` | yes | the illumina pack this canary binds to (kebab) |
 | `target` | yes | the pack's target manifest name (kebab) |
 | `snapshot_sha` | yes | full 40-hex commit of the codebase at the pin; cross-checked against the engine's target manifest |
 | `links` | no | provenance URLs (upstream repo first — certification reads `links[0]` as the fetch remote) |
