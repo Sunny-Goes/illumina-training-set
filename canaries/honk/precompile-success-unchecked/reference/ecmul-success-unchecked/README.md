@@ -6,8 +6,8 @@ the lab's counterfactual judge (the known-answer control: the judge must return
 
 ## Provenance
 
-Produced by azimo's PoC pipeline on the curated input
-`azimo/experiments/poc_inputs/precompile-success-unchecked.json`, run
+Produced by illumina's PoC pipeline on the curated input
+`illumina/experiments/poc_inputs/precompile-success-unchecked.json`, run
 `.cache/poc/run-precompile-success-unchecked-2/6634cac259f9/attempt-1/` (recorded `ok: true`),
 and frozen here after the counterfactual pair below was verified manually. Not an agent run's
 output — a reviewed, archived artifact.

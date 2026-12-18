@@ -1,6 +1,6 @@
 # illumina-training-set
 
-Curated **canary codebases** for evaluating [illumina](https://github.com/Sunny-Goes/azimo), an
+Curated **canary codebases** for evaluating [illumina](https://github.com/Sunny-Goes/illumina), an
 automated smart-contract auditor — consumed by [illumina-lab](https://github.com/Sunny-Goes/illumina-lab),
 the evaluation harness.
 
@@ -106,7 +106,7 @@ canary.json, else `barretenberg/sol`); `STRIP`/`TARGET_DIR` tune patch applicati
 
 - `canaries/honk/` — four seeded dev-target entries (`honk-canonical-no-field-check`,
   `honk-precompile-success-unchecked`, `honk-msm-loop-past-bounds`, `honk-all-canaries`),
-  transcribed from azimo's live canary suite. Seeded-track reference.
+  transcribed from illumina's live canary suite. Seeded-track reference.
 - `canaries/vechain-stargate/hayabusa` — the first **historical** canary: VeChain Stargate from
   the finished Immunefi audit competition (2025-11), 2 certified bugs (high severity, ~49 deduped
   reports), full curation record in its README. Historical-track reference implementation.
